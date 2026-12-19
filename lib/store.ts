@@ -1,4 +1,10 @@
-import { get, put, BlobPreconditionFailedError } from "@vercel/blob";
+import {
+  get,
+  head,
+  put,
+  BlobNotFoundError,
+  BlobPreconditionFailedError,
+} from "@vercel/blob";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { examples } from "./examples";
 import type { Report } from "./types";
@@ -19,14 +25,25 @@ function cloud() {
   return false;
 }
 const storeKey = "civic/v1/reports.json";
-async function snapshot() {
+async function snapshot(writing: boolean) {
+  // The HTTP validator on a downloaded file can differ from the storage API's
+  // version tag. Capture the API tag before reading, so an intervening update
+  // causes the conditional write to retry with fresh data.
+  const version = writing
+    ? await head(storeKey).catch((error) => {
+        if (error instanceof BlobNotFoundError) return undefined;
+        throw error;
+      })
+    : undefined;
   const response = await get(storeKey, { ...privateAccess, useCache: false });
   if (response?.statusCode === 200)
     return {
       data: (await new Response(response.stream).json()) as State,
-      etag: response.blob.etag,
+      etag: version?.etag,
+      found: true,
     };
-  return { data: initial(), etag: undefined };
+  if (version) throw new Error("Index download unavailable");
+  return { data: initial(), etag: undefined, found: false };
 }
 
 // Serialize local file writes for development. Production uses Blob's conditional writes.
@@ -60,8 +77,13 @@ export async function accessState(change?: (s: State) => void): Promise<State> {
     return result;
   }
   for (let i = 0; i < 6; i++) {
-    const { data, etag } = await snapshot();
-    if (etag && !change) return data;
+    const { data, etag, found } = await snapshot(!!change);
+    if (found && !change) return data;
+    if (found && !etag) {
+      if (i === 5)
+        console.error("Blob version unavailable for conditional update");
+      continue;
+    }
     change?.(data);
     try {
       await put(storeKey, JSON.stringify(data), {
@@ -73,6 +95,11 @@ export async function accessState(change?: (s: State) => void): Promise<State> {
       });
       return data;
     } catch (e) {
+      if (i === 5)
+        console.error("Blob write retries exhausted", {
+          hasVersion: !!etag,
+          conflict: e instanceof BlobPreconditionFailedError,
+        });
       if (
         !(e instanceof BlobPreconditionFailedError) &&
         !(!etag && e instanceof Error && /exists|overwrite/i.test(e.message))
