@@ -14,7 +14,6 @@ import {
 import {
   type Report,
   type Draft,
-  type Status,
   age,
   stamp,
   areaPoint,
@@ -30,23 +29,7 @@ import CityMap from "./map";
 
 export type SendAction = (data: object) => Promise<string | undefined>;
 
-async function compress(file: File) {
-  if (
-    !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-    file.size > 12 * 1024 * 1024
-  )
-    throw Error("Use a JPEG, PNG or WebP under 12 MB.");
-  const img = await createImageBitmap(file);
-  const ratio = Math.min(1, 1400 / Math.max(img.width, img.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(img.width * ratio);
-  canvas.height = Math.round(img.height * ratio);
-  canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  img.close();
-  const src = canvas.toDataURL("image/jpeg", 0.82);
-  if (src.length > 3000000) throw Error("Try a smaller image.");
-  return src;
-}
+import { compress } from "@/lib/compress";
 export function ReportForm({
   close,
   reports,
@@ -139,7 +122,8 @@ export function ReportForm({
       >
         <p>
           Share a neighborhood problem with the {cityName} community. Reports
-          and photos are public.
+          and photos are public. Staff can use Gemini to review the text. Leave
+          out personal details.
         </p>
         <div className="field-grid">
           <label>
@@ -418,7 +402,7 @@ export function Detail({
   const { name: cityName } = useCity();
   const [editingPin, setEditingPin] = useState(false);
   const [comment, write] = useState("");
-  const [status, choose] = useState<Status>(r.status);
+  const [reopening, setReopening] = useState(false);
   const [note, setNote] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -488,7 +472,7 @@ export function Detail({
                   : "Search Google Maps"
               }
             />
-            {r.mine && (
+            {r.mine && r.status === "Open" && (
               <button className="link" onClick={() => setEditingPin(true)}>
                 <MapPinned size={16} />
                 {r.googlePlaceId
@@ -522,7 +506,7 @@ export function Detail({
             </details>
           )}
         </div>
-        {editingPin && (
+        {editingPin && r.status === "Open" && (
           <PinPicker
             googleFirst={!!r.googlePlaceId}
             attach={(id, q) =>
@@ -561,49 +545,115 @@ export function Detail({
           {r.history.map((h, i) => (
             <div className={"s" + statuses.indexOf(h.status)} key={i}>
               <strong>{h.status}</strong> · {stamp(h.time)}
-              <p>{h.note}</p>
+              <p>
+                {h.by && <b>{h.by} · </b>}
+                {h.note}
+              </p>
+              {h.proof && (
+                <a
+                  className="proof-link"
+                  href={h.proof}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <img src={h.proof} alt="Resolution proof" />
+                  View full photo
+                </a>
+              )}
             </div>
           ))}
         </div>
-        {r.mine && (
-          <form
-            className="stack update"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save({ action: "update", status, note }, () => setNote(""));
-            }}
-          >
-            <label>
-              Update status
-              <select
-                value={status}
-                onChange={(e) => choose(e.target.value as Status)}
-              >
-                {statuses.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Public update
-              <input
-                value={note}
-                maxLength={300}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="What has changed?"
-              />
-            </label>
-            <button
-              className="primary"
-              disabled={
-                actions.pending || (!note.trim() && r.status === status)
-              }
-            >
-              Update Status <Check size={16} />
-            </button>
-          </form>
+        {r.verifiedAt ? (
+          <strong className="verified row">
+            <Check size={18} /> Verified by the reporter
+          </strong>
+        ) : (
+          r.mine &&
+          !r.sample &&
+          r.status === "Resolved" && (
+            <div className="stack update">
+              <h3>Has this issue been fixed?</h3>
+              {reopening ? (
+                <form
+                  className="stack"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    save(
+                      {
+                        action: "reopen",
+                        resolvedAt: r.history.at(-1)?.time,
+                        note,
+                      },
+                      () => {
+                        setNote("");
+                        setReopening(false);
+                      },
+                    );
+                  }}
+                >
+                  <label>
+                    What still needs work?
+                    <textarea
+                      required
+                      minLength={3}
+                      maxLength={300}
+                      value={note}
+                      placeholder="Your reason will be public"
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                  <div className="row">
+                    <button
+                      className="primary"
+                      disabled={actions.pending || note.trim().length < 3}
+                    >
+                      Reopen issue
+                    </button>
+                    <button type="button" onClick={() => setReopening(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <p>
+                    Review the work before confirming. You can reopen this
+                    report if the problem remains.
+                  </p>
+                  <div className="row verify-buttons">
+                    <button
+                      className="primary"
+                      disabled={actions.pending}
+                      onClick={() =>
+                        save(
+                          {
+                            action: "verify",
+                            resolvedAt: r.history.at(-1)?.time,
+                          },
+                          () => {},
+                        )
+                      }
+                    >
+                      <Check size={16} /> Verify resolution
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={actions.pending}
+                      onClick={() => setReopening(true)}
+                    >
+                      Still a problem
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )
         )}
         <h3>Comments ({r.comments.length})</h3>
+        <small>
+          Comments are public and staff may use Gemini to summarize them. Avoid
+          private details.
+        </small>
         {r.comments.map((c, i) => (
           <div className="comment" key={i}>
             <strong>{c.name}</strong> · {age(c.time)}

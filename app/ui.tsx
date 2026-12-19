@@ -164,6 +164,10 @@ export function ReportCard({ r, actions }: { r: Report; actions: Actions }) {
           <CategoryIcon name={r.category} size={46} />
         )}
         {r.sample && <small>Sample</small>}
+        {r.verifiedAt && <small className="confirmed">Verified</small>}
+        {r.mine && !r.verifiedAt && r.status === "Resolved" && (
+          <small>Review fix</small>
+        )}
       </button>
       <div className="summary">
         <div className="row tops">

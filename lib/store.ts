@@ -9,7 +9,9 @@ import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { examples } from "./examples";
 import type { Report } from "./types";
 
-type State = {
+import type { StaffData } from "./staff";
+export type State = {
+  staff?: StaffData;
   reports: Report[];
   owners: Record<string, string>;
   voters: Record<string, string[]>;
@@ -61,7 +63,7 @@ async function snapshot(writing: boolean) {
 // Serialize local file writes for development. Production uses Blob's conditional writes.
 let localQueue = Promise.resolve();
 async function local(change?: (s: State) => void) {
-  await mkdir(".data", { recursive: true });
+  await mkdir(".data", { recursive: true, mode: 0o700 });
   let data: State;
   const path = ".data/reports.json";
   let isNew = false;
@@ -75,7 +77,7 @@ async function local(change?: (s: State) => void) {
   withCities(data);
   change?.(data);
   if (change || isNew) {
-    await writeFile(path + ".tmp", JSON.stringify(data));
+    await writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600 });
     await rename(path + ".tmp", path);
   }
   return data;

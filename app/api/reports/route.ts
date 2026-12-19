@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import sharp from "sharp";
+import { uploadPhoto } from "@/lib/upload";
 import {
   cityNames,
   cities,
   categories,
   severities,
-  statuses,
   areaPoint,
 } from "@/lib/types";
-import { accessState, publicReports, saveImage } from "@/lib/store";
+import { accessState, publicReports } from "@/lib/store";
 import { inCity } from "@/lib/places";
 import { guard, fail } from "@/lib/http";
 
@@ -53,10 +52,15 @@ const input = z.discriminatedUnion("action", [
     body: z.string().trim().min(1).max(500),
   }),
   z.object({
-    action: z.literal("update"),
+    action: z.literal("verify"),
     id,
-    status: z.enum(statuses),
-    note: z.string().trim().max(300),
+    resolvedAt: z.number().int(),
+  }),
+  z.object({
+    action: z.literal("reopen"),
+    id,
+    resolvedAt: z.number().int(),
+    note: z.string().trim().min(3).max(300),
   }),
 ]);
 class Invalid extends Error {}
@@ -99,7 +103,10 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const denied = guard(req, "reports", 40, 3100000);
   if (denied) return denied;
-  const parsed = input.safeParse(await req.json().catch(() => null));
+  const body = await req.json().catch(() => null);
+  if (body?.action === "update")
+    return fail("Only authorized staff can post status updates.", 403);
+  const parsed = input.safeParse(body);
   if (!parsed.success)
     return fail("Check your report details and select a valid city.");
   const payload = parsed.data;
@@ -113,27 +120,8 @@ export async function POST(req: NextRequest) {
       const limited = guard(req, "create", 6, 3100000);
       if (limited) return limited;
       if (payload.photo) {
-        if (!/^data:image\/(webp|jpeg|png);base64,/.test(payload.photo))
-          return fail("Unsupported image.");
-        const image = sharp(
-          Buffer.from(payload.photo.split(",")[1], "base64"),
-          { limitInputPixels: 16000000 },
-        );
-        const meta = await image.metadata().catch(() => null);
-        if (!meta || !["webp", "jpeg", "png"].includes(meta.format))
-          return fail("Please choose a JPEG, WebP or PNG photo.");
-        photo = await saveImage(
-          await image
-            .rotate()
-            .resize({
-              width: 1440,
-              height: 1440,
-              fit: "inside",
-              withoutEnlargement: true,
-            })
-            .webp({ quality: 83 })
-            .toBuffer(),
-        );
+        photo = await uploadPhoto(payload.photo);
+        if (!photo) return fail("Please choose a JPEG, WebP or PNG photo.");
       }
     }
     const data = await accessState((s) => {
@@ -206,6 +194,10 @@ export async function POST(req: NextRequest) {
             "Only the original reporter can update this issue.",
           );
         if (payload.action === "pin" || payload.action === "googlePin") {
+          if (report.status !== "Open")
+            throw new Invalid(
+              "The pin is locked while work is underway or resolved.",
+            );
           if (payload.action === "pin" && !inCity(payload.point, report.city))
             throw new Invalid(
               "Choose a point within " + cities[report.city].name + ".",
@@ -224,13 +216,23 @@ export async function POST(req: NextRequest) {
           });
           return;
         }
-        if (payload.status === report.status && !payload.note)
-          throw new Invalid("Add a note or choose a different status.");
-        report.status = payload.status;
+        if (
+          report.status !== "Resolved" ||
+          report.sample ||
+          report.verifiedAt ||
+          report.history.at(-1)?.time !== payload.resolvedAt
+        )
+          throw new Invalid("Refresh to review the latest resolution.");
+        if (payload.action === "verify") report.verifiedAt = now;
+        else report.status = "Open";
         report.history.push({
           time: now,
-          status: payload.status,
-          note: payload.note || "Updated by the reporter",
+          status: report.status,
+          by: "Original reporter",
+          note:
+            payload.action === "verify"
+              ? "Confirmed the issue is fixed."
+              : "Reopened · " + payload.note,
         });
       }
     });

@@ -2605,3 +2605,50 @@ details summary {
     width: 14px;
   }
 }
+.staff-entry {
+  display: inline-flex;
+  gap: 5px;
+  white-space: nowrap;
+  align-items: center;
+  color: var(--purple);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 13px;
+}
+.staff-entry:hover {
+  color: var(--dark);
+  text-decoration: underline;
+}
+@media (max-width: 1360px) {
+  .staff-entry span {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .staff-entry {
+    display: none;
+  }
+}
+.verify-buttons {
+  flex-wrap: wrap;
+}
+.verified {
+  color: #007c56;
+}
+.proof-link {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  color: var(--dark);
+  font-weight: 600;
+  width: fit-content;
+}
+.proof-link img {
+  width: 240px;
+  max-height: 200px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.thumb .confirmed {
+  background: #006644e8;
+}

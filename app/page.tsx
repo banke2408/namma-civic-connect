@@ -20,6 +20,7 @@ import {
   ScanSearch,
   Search,
   SlidersHorizontal,
+  ShieldCheck,
   UserRound,
   X,
 } from "lucide-react";
@@ -421,6 +422,15 @@ export default function Home() {
           ))}
         </nav>
         <div className="utilities">
+          <a
+            href="/staff"
+            className="staff-entry"
+            aria-label="Staff login"
+            title="Staff login"
+          >
+            <ShieldCheck size={18} />
+            <span>Staff login</span>
+          </a>
           <button
             className="location"
             aria-label={"Choose city or area, " + info.name}
@@ -852,6 +862,9 @@ export default function Home() {
         )}
         <footer>
           Independent community project · {info.name}{" "}
+          <a className="link" href="/staff">
+            Staff login
+          </a>
           <button className="link" onClick={() => setPanel("about")}>
             About & Privacy
           </button>
@@ -908,8 +921,8 @@ export default function Home() {
               View Report <ArrowRight size={17} />
             </button>
             <small>
-              Update the status from this browser when work begins or the issue
-              is fixed.
+              Return in this browser to review the fix and verify it or reopen
+              the issue.
             </small>
           </div>
         </Modal>
@@ -1140,6 +1153,10 @@ export default function Home() {
               Leave it blank to comment anonymously.
             </p>
             <button className="primary">Save Preferences</button>
+            <a className="row link" href="/staff">
+              <ShieldCheck size={17} />
+              Staff login
+            </a>
             <button
               type="button"
               className="link"
@@ -1194,8 +1211,9 @@ export default function Home() {
             <p>
               Namma Civic Connect is an independent community board for
               Bengaluru and Kalaburagi, Karnataka. Posting here doesn’t notify
-              government agencies or emergency services. Status updates come
-              from the original reporter.
+              government agencies or emergency services. Assigned officers and
+              the super admin can post status updates. The original reporter can
+              verify or reopen a resolution.
             </p>
             <p>
               Street suggestions use a local OpenStreetMap index. Find sends
@@ -1222,13 +1240,14 @@ export default function Home() {
               Reports, locations, photos, public names and comments are visible
               to everyone. Anonymous reports omit your name. A browser cookie
               associates submissions and votes with this device for up to a
-              year. Clearing site data removes your access to status updates and
+              year. Clearing site data removes your access to verification and
               saved reports.
             </p>
             <p>
-              Chat messages are processed by Google Gemini. Avoid private
-              information. Entries marked Sample are fictional and can be hidden
-              in Filters.
+              Google Gemini processes chat messages. Staff can also ask Gemini
+              to analyze report titles, descriptions and recent comments. Avoid
+              private information. Entries marked Sample are fictional and can
+              be hidden in Filters.
             </p>
           </div>
         </Modal>

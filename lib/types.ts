@@ -32,7 +32,14 @@ export type Report = {
   created: number;
   sample: boolean;
   status: Status;
-  history: { status: Status; time: number; note: string }[];
+  verifiedAt?: number;
+  history: {
+    status: Status;
+    time: number;
+    note: string;
+    proof?: string;
+    by?: string;
+  }[];
   comments: { name: string; body: string; time: number }[];
   votes: number;
   voted: boolean;

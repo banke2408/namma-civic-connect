@@ -73,10 +73,21 @@ assert.ok(
     await pinField.press("Enter");
     await button(picker, "Use this pin").click();
     await dlg.getByText("The reporter updated the map pin.").waitFor();
-    await dlg.getByLabel("Update status").selectOption("In Progress");
-    await dlg.getByLabel("Public update").fill("Repair underway");
-    await button(dlg, "Update Status").click();
-    await dlg.getByText("Repair underway").waitFor();
+    assert.equal(await dlg.getByLabel("Update status").count(), 0);
+    assert.equal(
+      (
+        await p.request.post(origin + "/api/reports", {
+          data: {
+            action: "update",
+            id: id.slice(1),
+            status: "Resolved",
+            note: "Blocked",
+          },
+        })
+      ).status(),
+      403,
+    );
+
     await other.goto(p.url());
     await other.getByRole("dialog").getByText(title).waitFor();
     assert.equal(await other.locator(".update").count(), 0);
@@ -129,9 +140,7 @@ assert.ok(
     );
     await p.reload();
     await dlg.getByText("Thank you!").waitFor();
-    await dlg.getByLabel("Update status").selectOption("Resolved");
-    await button(dlg, "Update Status").click();
-    await dlg.locator(".status").getByText("Resolved").waitFor();
+    await dlg.locator(".status").getByText("Open").waitFor();
     await close();
     await press("Track Issue");
     await dlg.getByLabel("Tracking ID").fill(id);
@@ -141,7 +150,7 @@ assert.ok(
     await p.getByLabel("Search issues").fill(id);
     assert.equal(await p.locator("article").count(), 1);
     await press("Filters");
-    await dlg.getByLabel("Status").selectOption("Open");
+    await dlg.getByLabel("Status").selectOption("Resolved");
     await press("Apply Filters");
     await p.getByText("No matching issues").waitFor();
     await press("Clear search and filters");
@@ -157,11 +166,11 @@ assert.ok(
     await p
       .locator(".model")
       .last()
-      .getByText("is Resolved", { exact: false })
+      .getByText("is Open", { exact: false })
       .waitFor();
     assert.deepEqual(errors, []);
     console.log(
-      "Resolution, tracking, filters, map, dashboard, My Reports and assistant ID lookup passed",
+      "Tracking, filters, map, dashboard, My Reports and assistant ID lookup passed",
     );
   } catch (e) {
     for (const [i, page] of [p, other].entries())
