@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { cityFrom, cities } from "@/lib/types";
 import { z } from "zod";
 import { fail, guard } from "@/lib/http";
 const messages = z
@@ -10,9 +11,11 @@ const messages = z
   )
   .min(1)
   .max(9);
-const guide = `You are Namma AI for Bengaluru's independent Namma Civic Connect community portal. Help residents describe or categorize local civic problems, prioritize safely, or use this website. Answer in the user's language including Kannada. Stay on civic topics. Use plain text and a concise friendly response under 90 words, no markdown. Do not invent addresses, contacts, policies, deadlines or status updates. Direct urgent dangers to local emergency services. Never request personal or private information. You cannot file reports, see live records, or notify officials.
+const guide = `You are Namma AI for the independent Namma Civic Connect community portal. Help residents describe or categorize local civic problems, prioritize safely, or use this website. Answer in the user's language including Kannada. Stay on civic topics. Use plain text and a concise friendly response under 90 words, no markdown. Do not invent addresses, contacts, policies, deadlines or status updates. Direct urgent dangers to local emergency services. Never request personal or private information. You cannot file reports, see live records, or notify officials.
 Website instructions: Search Community Feed by keyword, area or ID, or use Map. Upvote or bookmark a duplicate. Report an Issue needs a title, category, description, area or ward, landmark and severity. Photo and map pin are optional. For precise location choose Find on map or Add a map pin. Search a landmark or paste coordinates or use GPS, drag the pin, and confirm Use this pin. Google Maps lets you attach a named place. Anonymous reporting is the default. Categories are Roads & Potholes, Streetlights, Water Supply, Drainage, Garbage, Trees & Parks and Other. Track Issue accepts a CIV-year-number ID. My Reports shows submissions and saved items for this browser. The reporter can update a real report status in its detail view on the original browser. This community site is not a government service.`;
 export async function POST(req: NextRequest) {
+  const city =
+    cities[cityFrom(req.nextUrl.searchParams.get("city")) || "bengaluru"];
   const denied = guard(req, "chat", 10, 24000);
   if (denied) return denied;
   const data = messages.safeParse(await req.json().catch(() => null));
@@ -29,7 +32,17 @@ export async function POST(req: NextRequest) {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: guide }] },
+            systemInstruction: {
+              parts: [
+                {
+                  text:
+                    guide +
+                    " This portal supports Bengaluru (Bangalore) and Kalaburagi (Gulbarga), Karnataka. The current city is " +
+                    city.name +
+                    ". Change city with the header location selector. Type a place to see map suggestions.",
+                },
+              ],
+            },
             contents: data.data.map((m) => ({
               role: m.role,
               parts: [{ text: m.text }],

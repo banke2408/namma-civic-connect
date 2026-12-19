@@ -29,7 +29,10 @@ import {
   severities,
   age,
   code,
-  areas,
+  cities,
+  cityNames,
+  cityFrom,
+  type City,
   type Report,
   type Category,
   type Severity,
@@ -46,6 +49,8 @@ import {
 import { ReportForm, Detail } from "./forms";
 import { PlaceSearch, GoogleLink, GoogleSearch } from "./location";
 import { coordinates, inCity, type Place } from "@/lib/places";
+import { CityContext } from "./city";
+import { useSuggestions } from "./suggestions";
 import CityMap from "./map";
 import { Chat } from "./chat";
 
@@ -114,13 +119,17 @@ function Empty({ children }: { children: ReactNode }) {
   );
 }
 function linkTo(r: Report) {
-  return location.origin + "/?issue=" + r.id;
+  return location.origin + "/?city=" + r.city + "&issue=" + r.id;
 }
 
 export default function Home() {
+  const [cityLoaded, loadedCity] = useState(false);
+  const [city, setCity] = useState<City>("bengaluru");
+  const info = cities[city];
   const [page, setPage] = useState<Page>("Community Feed");
   const [panel, setPanel] = useState<Panel>("");
-  const [reports, setReports] = useState<Report[]>([]);
+  const [allReports, setReports] = useState<Report[]>([]);
+  const reports = allReports.filter((r) => r.city === city);
   const [loading, load] = useState(true);
   const [failure, fail] = useState("");
   const [pending, busy] = useState(false);
@@ -143,7 +152,7 @@ export default function Home() {
   const [alias, rename] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const revision = useRef(0);
-  const current = reports.find((r) => r.id === selected);
+  const current = allReports.find((r) => r.id === selected);
   const community = page === "Community Feed";
   const personal = page === "My Reports";
   const residentReports = reports.filter(
@@ -169,13 +178,26 @@ export default function Home() {
   }
   function close() {
     setPanel("");
-    if (location.search) history.replaceState(null, "", "/");
+    if (location.search) history.replaceState(null, "", "/?city=" + city);
+  }
+  function switchCity(next: City) {
+    go(page);
+    setCity(next);
+    history.replaceState(null, "", "/?city=" + next);
   }
   function open(r: Report, focusComments = false) {
+    if (r.city !== city) {
+      setCity(r.city);
+      apply({ ...initial, hide: prefs.hide });
+      showMap(false);
+      setMapQuery("");
+      focusOn(undefined);
+      query("");
+    }
     select(r.id);
     comments(focusComments);
     setPanel("detail");
-    history.replaceState(null, "", "/?issue=" + r.id);
+    history.replaceState(null, "", "/?city=" + r.city + "&issue=" + r.id);
   }
   function go(p: Page, filters: Partial<Filter> = {}) {
     setPage(p);
@@ -213,8 +235,10 @@ export default function Home() {
             const r = data.reports.find(
               (item: Report) => item.id === code(target),
             );
-            if (r) open(r);
-            else {
+            if (r) {
+              setCity(r.city);
+              open(r);
+            } else {
               setTrack(target);
               setTrackError("Report not found. Check your tracking ID.");
               setPanel("track");
@@ -228,6 +252,22 @@ export default function Home() {
       })
       .finally(() => load(false));
   }
+  useEffect(() => {
+    loadedCity(true);
+    const fromURL = cityFrom(new URLSearchParams(location.search).get("city"));
+    if (fromURL) setCity(fromURL);
+    else
+      try {
+        setCity(cityFrom(localStorage.getItem("namma-city")) || "bengaluru");
+      } catch {}
+  }, []);
+  useEffect(() => {
+    if (!cityLoaded) return;
+    document.title = "Namma Civic Connect | " + info.name;
+    try {
+      localStorage.setItem("namma-city", city);
+    } catch {}
+  }, [city, cityLoaded]);
   useEffect(() => {
     try {
       const p = {
@@ -257,7 +297,7 @@ export default function Home() {
       const res = await fetch("/api/reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ city, ...data }),
       });
       const result = await res.json();
       if (!res.ok) throw Error(result.error);
@@ -322,7 +362,7 @@ export default function Home() {
     )
     .sort((a, b) => sortOrder(a, b, order));
   const locationOptions = Array.from(
-    new Set([...Object.keys(areas), ...reports.map((r) => r.area)]),
+    new Set([...Object.keys(info.areas), ...reports.map((r) => r.area)]),
   ).sort();
   const active = Object.entries(filter).filter(([k, v]) => k !== "hide" && !!v);
   const showProfile = () => {
@@ -383,11 +423,11 @@ export default function Home() {
         <div className="utilities">
           <button
             className="location"
-            aria-label="Choose neighborhood"
+            aria-label={"Choose city or area, " + info.name}
             onClick={() => setPanel("area")}
           >
             <MapPin size={18} />
-            <span>{filter.area || "Bengaluru"}</span>
+            <span>{info.name}</span>
             <ChevronDown size={15} />
           </button>
           <button
@@ -418,12 +458,17 @@ export default function Home() {
   );
   const hero = (
     <section className="hero">
-      <img className="city" src="/bengaluru.webp" alt="" fetchPriority="high" />
+      <img
+        className="city"
+        src={"/" + city + ".webp"}
+        alt={info.art}
+        fetchPriority="high"
+      />
       <div className="hero-content">
         <h1>
           Your city. <em>Your voice.</em>
         </h1>
-        <p>Report local issues and track fixes across Bengaluru.</p>
+        <p>Report local issues and track fixes across {info.name}.</p>
         <div className="row">
           <button className="primary" onClick={showReport}>
             <Plus size={21} />
@@ -437,6 +482,7 @@ export default function Home() {
       </div>
     </section>
   );
+  const suggestions = useSuggestions(search, findOnMap, community, city);
   const controls = (
     <>
       <div className="feed-head between">
@@ -474,11 +520,14 @@ export default function Home() {
       <div className="search-row">
         <div className="search">
           <Search size={19} />
+          {suggestions.menu}
           <input
+            {...suggestions.inputProps}
             type="search"
             placeholder="Search issues, area or ID…"
             aria-label="Search issues"
             onKeyDown={(e) => {
+              if (suggestions.keyboard(e)) return;
               if (
                 e.key === "Enter" &&
                 search.trim().length >= 3 &&
@@ -490,6 +539,7 @@ export default function Home() {
             value={search}
             onChange={(e) => {
               query(e.target.value);
+              suggestions.activate();
               more(6);
             }}
           />
@@ -552,7 +602,7 @@ export default function Home() {
   ) : map ? (
     <div className="card map-card">
       <PlaceSearch
-        key={mapQuery}
+        key={city + mapQuery}
         initialQuery={mapQuery}
         auto={!!mapQuery}
         onEdit={() => focusOn(undefined)}
@@ -598,8 +648,8 @@ export default function Home() {
         pick={
           focusPlace
             ? (point) => {
-                if (!inCity(point))
-                  return toast("Choose a location within Bengaluru.");
+                if (!inCity(point, city))
+                  return toast("Choose a location within " + info.name + ".");
                 focusOn({ ...focusPlace, point, accuracy: undefined });
               }
             : undefined
@@ -689,7 +739,7 @@ export default function Home() {
     </>
   );
   return (
-    <>
+    <CityContext.Provider value={city}>
       {header}
       <main className="frame">
         {community && hero}
@@ -709,7 +759,7 @@ export default function Home() {
                 Community Feed <ArrowRight size={17} />
               </button>
             </div>
-            <p>Across Bengaluru · Refreshes every 45 seconds</p>
+            <p>Across {info.name} · Refreshes every 45 seconds</p>
             <label className="check">
               <input
                 type="checkbox"
@@ -801,13 +851,18 @@ export default function Home() {
           </div>
         )}
         <footer>
-          Independent community project · Bengaluru{" "}
+          Independent community project · {info.name}{" "}
           <button className="link" onClick={() => setPanel("about")}>
             About & Privacy
           </button>
         </footer>
       </main>
-      <Chat report={showReport} track={showTrack} reports={reports} />
+      <Chat
+        key={city}
+        report={showReport}
+        track={showTrack}
+        reports={allReports}
+      />
       {panel === "report" && (
         <ReportForm
           startingPlace={startPoint}
@@ -865,7 +920,7 @@ export default function Home() {
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              const match = reports.find(
+              const match = allReports.find(
                 (r) =>
                   r.id === code(track) ||
                   r.id.split("-").at(-1) === track.trim(),
@@ -995,7 +1050,7 @@ export default function Home() {
                 value={draft.area}
                 onChange={(e) => edit({ ...draft, area: e.target.value })}
               >
-                <option value="">All of Bengaluru</option>
+                <option value="">All of {info.name}</option>
                 {locationOptions.map((a) => (
                   <option key={a}>{a}</option>
                 ))}
@@ -1025,7 +1080,24 @@ export default function Home() {
         </Modal>
       )}
       {panel === "area" && (
-        <Modal title="Choose Your Area" close={close}>
+        <Modal title="City & Neighborhood" close={close}>
+          <div className="city-options">
+            {cityNames.map((id) => (
+              <button
+                key={id}
+                onClick={() => switchCity(id)}
+                aria-pressed={city === id}
+              >
+                <img src={"/" + id + ".webp"} alt="" />
+                <span>
+                  {cities[id].name}
+                  <small>{cities[id].alias}</small>
+                </span>
+                {city === id && <Check size={16} />}
+              </button>
+            ))}
+          </div>
+          <h3 className="area-heading">Find a place in {info.name}</h3>
           <PlaceSearch onPlace={findOnMap} />
           <details className="more-search">
             <summary>Search Google Maps</summary>
@@ -1036,7 +1108,7 @@ export default function Home() {
             {["", ...locationOptions].map((a) => (
               <button key={a} onClick={() => showFeed({ area: a })}>
                 <MapPin size={16} />
-                {a || "All of Bengaluru"}
+                {a || "All of " + info.name}
                 {a === filter.area && <Check size={17} />}
               </button>
             ))}
@@ -1120,14 +1192,16 @@ export default function Home() {
         <Modal title="About & Privacy" close={close}>
           <div className="stack">
             <p>
-              Namma Civic Connect is an independent Bengaluru community board.
-              Posting here doesn’t notify government agencies or emergency
-              services. Status updates come from the original reporter.
+              Namma Civic Connect is an independent community board for
+              Bengaluru and Kalaburagi, Karnataka. Posting here doesn’t notify
+              government agencies or emergency services. Status updates come
+              from the original reporter.
             </p>
             <p>
-              Location searches go to Photon or Google Maps. GPS is requested
-              only when you choose it. A submitted pin or Google place link is
-              public.{" "}
+              Street suggestions use a local OpenStreetMap index. Find sends
+              your query to Photon. Google Maps suggestions send typed searches
+              to Google. GPS is requested only when you choose it. A submitted
+              pin or Google place link is public.{" "}
               <a
                 href="https://policies.google.com/privacy"
                 target="_blank"
@@ -1166,6 +1240,6 @@ export default function Home() {
           </div>,
           document.querySelector("dialog[open]") || document.body,
         )}
-    </>
+    </CityContext.Provider>
   );
 }

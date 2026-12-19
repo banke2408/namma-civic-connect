@@ -1,18 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import sharp from "sharp";
-import { categories, severities, statuses, areaPoint } from "@/lib/types";
+import {
+  cityNames,
+  cities,
+  categories,
+  severities,
+  statuses,
+  areaPoint,
+} from "@/lib/types";
 import { accessState, publicReports, saveImage } from "@/lib/store";
 import { inCity } from "@/lib/places";
 import { guard, fail } from "@/lib/http";
 
 const id = z.string().regex(/^CIV-\d{4}-\d{4,}$/);
 const author = z.string().trim().max(50);
-const locationPoint = z.tuple([z.number(), z.number()]).refine(inCity);
+const locationPoint = z.tuple([z.number(), z.number()]);
 const googleId = z.string().regex(/^[A-Za-z0-9_-]{8,350}$/);
 const input = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
+    city: z.enum(cityNames).default("bengaluru"),
     title: z.string().trim().min(5).max(105),
     description: z.string().trim().min(10).max(1400),
     area: z.string().trim().min(2).max(65),
@@ -93,15 +101,15 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   const parsed = input.safeParse(await req.json().catch(() => null));
   if (!parsed.success)
-    return fail(
-      "Check your report details and make sure the pin is within Bengaluru.",
-    );
+    return fail("Check your report details and select a valid city.");
   const payload = parsed.data;
   const reader = visitor(req);
   let newId: string | undefined;
   try {
     let photo: string | undefined;
     if (payload.action === "create") {
+      if (payload.point && !inCity(payload.point, payload.city))
+        return fail("Choose a point within " + cities[payload.city].name + ".");
       const limited = guard(req, "create", 6, 3100000);
       if (limited) return limited;
       if (payload.photo) {
@@ -146,6 +154,7 @@ export async function POST(req: NextRequest) {
         s.owners[newId] = reader;
         s.reports.unshift({
           id: newId,
+          city: payload.city,
           title,
           description,
           area,
@@ -153,7 +162,9 @@ export async function POST(req: NextRequest) {
           category,
           severity,
           author: author || "Anonymous",
-          point: point || (payload.googlePlaceId ? undefined : areaPoint(area)),
+          point:
+            point ||
+            (payload.googlePlaceId ? undefined : areaPoint(area, payload.city)),
           googlePlaceId: point ? undefined : payload.googlePlaceId,
           approximate: !point && !payload.googlePlaceId,
           photo,
@@ -195,6 +206,10 @@ export async function POST(req: NextRequest) {
             "Only the original reporter can update this issue.",
           );
         if (payload.action === "pin" || payload.action === "googlePin") {
+          if (payload.action === "pin" && !inCity(payload.point, report.city))
+            throw new Invalid(
+              "Choose a point within " + cities[report.city].name + ".",
+            );
           report.point = payload.action === "pin" ? payload.point : undefined;
           report.googlePlaceId =
             payload.action === "googlePin" ? payload.googlePlaceId : undefined;

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type Coords, type Report, statuses } from "@/lib/types";
 import type { Map as LeafMap } from "leaflet";
+import { useCity } from "./city";
 import { inCity } from "@/lib/places";
 
 type Props = {
@@ -20,6 +21,7 @@ export default function CityMap({
   accuracy,
   pick,
 }: Props) {
+  const { city, center: cityCenter, zoom } = useCity();
   const canvas = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [instance, setInstance] = useState<{
@@ -46,7 +48,7 @@ export default function CityMap({
           scrollWheelZoom: false,
           zoomAnimation: false,
           markerZoomAnimation: false,
-        }).setView([12.9716, 77.5946], 11);
+        }).setView(cityCenter, zoom);
         m = map;
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 19,
@@ -61,7 +63,7 @@ export default function CityMap({
         map.on("click", (e) => {
           if (!callbacks.current.pick) return;
           const pt: Coords = [e.latlng.lat, e.latlng.lng];
-          adjusted.current = inCity(pt);
+          adjusted.current = inCity(pt, city);
           callbacks.current.pick(pt);
         });
         setInstance({ map, L });
@@ -72,7 +74,7 @@ export default function CityMap({
       observer?.disconnect();
       m?.remove();
     };
-  }, []);
+  }, [city]);
   useEffect(() => {
     if (!instance) return;
     const { map, L } = instance;
@@ -94,6 +96,7 @@ export default function CityMap({
       const status = statuses.indexOf(r.status);
       const marker = r.approximate
         ? L.circleMarker(r.point, {
+            bubblingMouseEvents: false,
             radius: 11,
             weight: 2,
             fillOpacity: 0.23,
@@ -133,7 +136,7 @@ export default function CityMap({
       pin.on("dragend", () => {
         const pos = pin.getLatLng();
         const pt: Coords = [pos.lat, pos.lng];
-        adjusted.current = inCity(pt);
+        adjusted.current = inCity(pt, city);
         if (!adjusted.current) pin.setLatLng(point);
         callbacks.current.pick?.(pt);
       });
@@ -155,7 +158,7 @@ export default function CityMap({
         maxZoom: 17,
         animate: false,
       });
-    else map.setView([12.9716, 77.5946], 11, { animate: false });
+    else map.setView(cityCenter, zoom, { animate: false });
     adjusted.current = false;
     return () => {
       layer.remove();

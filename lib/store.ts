@@ -18,6 +18,18 @@ type State = {
 function initial(): State {
   return { reports: examples(Date.now()), owners: {}, voters: {}, next: 1049 };
 }
+// Legacy records belong to Bengaluru. Use the original seed time so the
+// additional city's sample dates and IDs stay fixed even on read-only loads.
+function withCities(state: State) {
+  for (const r of state.reports) r.city ??= "bengaluru";
+  if (!state.reports.some((r) => r.sample && r.city === "kalaburagi")) {
+    const base = state.reports.find((r) => r.sample)?.created;
+    state.reports.push(
+      ...examples(base ? base + 7200000 : Date.now(), "kalaburagi"),
+    );
+  }
+  return state;
+}
 const privateAccess = { access: "private" } as const;
 function cloud() {
   if (process.env.BLOB_READ_WRITE_TOKEN) return true;
@@ -60,6 +72,7 @@ async function local(change?: (s: State) => void) {
     data = initial();
     isNew = true;
   }
+  withCities(data);
   change?.(data);
   if (change || isNew) {
     await writeFile(path + ".tmp", JSON.stringify(data));
@@ -78,6 +91,7 @@ export async function accessState(change?: (s: State) => void): Promise<State> {
   }
   for (let i = 0; i < 6; i++) {
     const { data, etag, found } = await snapshot(!!change);
+    withCities(data);
     if (found && !change) return data;
     if (found && !etag) {
       if (i === 5)

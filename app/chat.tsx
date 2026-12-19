@@ -1,7 +1,8 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import { Sparkles, X, ArrowUp, Plus, ScanSearch } from "lucide-react";
-import type { Report } from "@/lib/types";
+import { useCity } from "./city";
+import { cities, type Report } from "@/lib/types";
 
 type Message = { role: "user" | "model"; text: string };
 export function Chat({
@@ -13,6 +14,7 @@ export function Chat({
   track: () => void;
   reports: Report[];
 }) {
+  const { city } = useCity();
   const [show, setShow] = useState(false);
   const [messages, set] = useState<Message[]>([]);
   const [text, type] = useState("");
@@ -45,11 +47,13 @@ export function Chat({
           r.title +
           " in " +
           r.area +
+          ", " +
+          cities[r.city].name +
           ". Open Track Issue to see the timeline."
         : "I couldn’t find #" + issue + ". Check the ID and try Track Issue.";
     } else
       try {
-        const res = await fetch("/api/chat", {
+        const res = await fetch("/api/chat?city=" + city, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(history.slice(-9)),

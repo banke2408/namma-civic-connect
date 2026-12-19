@@ -1,21 +1,25 @@
 # Namma Civic Connect
 
-A neighborhood issue board for Bengaluru. Residents can document problems, support existing reports and share progress by tracking ID. This is an independent community project. Reports do not go to municipal authorities.
+A neighborhood issue board for [Bengaluru](https://namma-civic-connect.vercel.app/?city=bengaluru) and [Kalaburagi](https://namma-civic-connect.vercel.app/?city=kalaburagi) in Karnataka. Residents can document problems, support existing reports and share progress by tracking ID. This is an independent community project. Reports do not go to municipal authorities.
 
 ![Illustrated Bengaluru skyline](./public/bengaluru.webp)
 
+![Illustrated Kalaburagi skyline](./public/kalaburagi.webp)
+
 ## Resident experience
+
+- Pick a city in the header. The selection is remembered on the device. Bangalore and Gulbarga also work as city aliases. The dashboard, report feed, area list and map use the selected city. Tracking IDs work across both cities.
 
 - Report a problem by category, severity, ward or area and landmark. Add an optional photo or map pin. Anonymous posting is the default.
 - Get a CIV tracking ID and a shareable link. The original browser can post status updates and resolution notes.
 - Search, sort, filter, comment, upvote and bookmark issues. See similar reports while filling in the form.
-- Search for Bengaluru addresses or landmarks, choose a matching road segment and drag the pin. Paste latitude and longitude or a full Google Maps place link containing coordinates. For device locations, review the accuracy estimate. If the radius exceeds 50 m, manually adjust the point.
+- Search for local addresses or landmarks, choose a matching road segment and drag the pin. Paste latitude and longitude or a full Google Maps place link containing coordinates. For device locations, review the accuracy estimate. If the radius exceeds 50 m, manually adjust the point.
 - Confirmed pins preserve the reporter’s chosen coordinates. Dashed circles show approximate neighborhood centers for reports without pins. The original reporter can adjust a saved location.
 - Google Places lets reporters attach a named place by ID, with a Google Maps link. Named places appear under Reports without map pins. The interactive street map uses Leaflet, Photon and OpenStreetMap.
 - Follow updates through My Reports and in-app notifications. The feed and dashboard refresh every 45 seconds while visible.
 - Ask Namma AI for reporting help in English or Kannada. The assistant checks tracking IDs locally. Other chat messages go to Google Gemini through a server route.
 
-The initial feed includes 24 fictional examples with generated artwork, sample votes and comments. Hide them in Filters or the dashboard to see resident-only statistics. Artwork prompts are in [docs/artwork.md](./docs/artwork.md).
+The initial feed includes 24 Bengaluru and 16 Kalaburagi fictional examples with generated artwork, sample votes and comments. Hide them in Filters or the dashboard to see resident-only statistics. Artwork prompts are in [docs/artwork.md](./docs/artwork.md).
 
 ## Local development
 
@@ -34,9 +38,20 @@ Alternatively, set `CHROME_CHANNEL=chrome` to test with installed Chrome.
 
 ## Location services
 
-Set `GOOGLE_MAPS_API_KEY` on the server for [Places API (New)](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete). Google lookup runs on explicit submission. Only the selected place ID and resident-supplied text are saved for a Google place. The browser opens a [Google Maps URL](https://developers.google.com/maps/documentation/urls/get-started) without an API key.
+Set `GOOGLE_MAPS_API_KEY` on the server for [Places API (New)](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete). Google suggestions appear after a pause in typing on the Google Maps tab. Only the selected place ID and resident-supplied text are saved for a Google place. The browser opens a [Google Maps URL](https://developers.google.com/maps/documentation/urls/get-started) without an API key.
 
-Street search defaults to the [Photon public server](https://github.com/komoot/photon) for occasional use. Set `PHOTON_URL` to a dedicated Photon search endpoint ending in /api/ before scaling. Searches are bounded to the Bengaluru region. Device GPS requires HTTPS or localhost and browser permission.
+Street search defaults to the [Photon public server](https://github.com/komoot/photon) for occasional use. Set `PHOTON_URL` to a dedicated Photon search endpoint ending in /api/ before scaling. Searches are bounded to the selected city region. Device GPS requires HTTPS or localhost and browser permission.
+
+Street map and feed suggestions use a city-specific index of neighborhoods, landmarks and roads. Arrow keys, Enter, Escape and touch selection are supported. Street map suggestions stay in the browser. Choose Find for an additional Photon lookup.
+
+The files under [public/places](./public/places/) are adapted from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The coordinates for mapped areas and buildings can represent their centers. Confirm the precise issue location manually. To refresh the indices use the Overpass extraction script.
+
+```sh
+node scripts/places.mjs kalaburagi
+node scripts/places.mjs bengaluru
+```
+
+Run the city test with `TEST_URL=http://localhost:3000 node tests/cities.cjs`. It submits local test data only on localhost. Set `LIVE_PLACES=1` to exercise Google Places with the configured key.
 
 ## Hosting and operations
 

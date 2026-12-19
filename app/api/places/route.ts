@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { guard, fail } from "@/lib/http";
-import { bounds, inCity, type Place } from "@/lib/places";
-import type { Coords } from "@/lib/types";
+import { inCity, type Place } from "@/lib/places";
+import { cities, cityNames, type City, type Coords } from "@/lib/types";
 
 const feature = z.object({
   geometry: z.object({ coordinates: z.tuple([z.number(), z.number()]) }),
@@ -17,15 +17,19 @@ const feature = z.object({
     osm_value: z.string().optional(),
   }),
 });
-const querySchema = z.object({ q: z.string().trim().min(3).max(170) });
+const querySchema = z.object({
+  city: z.enum(cityNames).default("bengaluru"),
+  q: z.string().trim().min(3).max(170),
+});
 const cache = new Map<string, { until: number; places: Place[] }>();
 const pending = new Map<string, Promise<Place[]>>();
-async function lookup(q: string) {
+async function lookup(q: string, city: City) {
+  const { center, bounds } = cities[city];
   const params = new URLSearchParams({
     q,
     bbox: bounds.join(","),
-    lat: "12.9716",
-    lon: "77.5946",
+    lat: String(center[0]),
+    lon: String(center[1]),
     lang: "en",
     limit: "10",
   });
@@ -46,7 +50,7 @@ async function lookup(q: string) {
     if (!data.success) continue;
     const { geometry, properties: p } = data.data;
     const point: Coords = [geometry.coordinates[1], geometry.coordinates[0]];
-    if (!inCity(point)) continue;
+    if (!inCity(point, city)) continue;
     const street = [p.housenumber, p.street].filter(Boolean).join(" ");
     const name = p.name || street;
     if (!name) continue;
@@ -81,12 +85,13 @@ export async function POST(req: NextRequest) {
   const q = result.data.q.replace(/\s+/g, " ");
   if (/https?:\/\//i.test(q))
     return fail("Paste the latitude and longitude from Google Maps.");
-  const key = q.toLowerCase();
+  const city = result.data.city;
+  const key = city + ":" + q.toLowerCase();
   const cached = cache.get(key);
   if (cached && cached.until > Date.now())
     return Response.json({ places: cached.places });
   try {
-    const request = pending.get(key) ?? lookup(q);
+    const request = pending.get(key) ?? lookup(q, city);
     pending.set(key, request);
     const places = await request;
     if (cache.size >= 250) cache.delete(cache.keys().next().value!);

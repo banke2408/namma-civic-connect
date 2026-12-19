@@ -1,4 +1,4 @@
-import type { Coords } from "./types";
+import { cities, type City, type Coords } from "./types";
 
 export type Place = {
   name: string;
@@ -7,8 +7,8 @@ export type Place = {
   point: Coords;
   accuracy?: number;
 };
-export const bounds = [77.25, 12.65, 77.95, 13.35] as const;
-export function inCity([lat, lon]: Coords) {
+export function inCity([lat, lon]: Coords, city: City) {
+  const { bounds } = cities[city];
   return (
     lat >= bounds[1] && lat <= bounds[3] && lon >= bounds[0] && lon <= bounds[2]
   );
@@ -16,12 +16,12 @@ export function inCity([lat, lon]: Coords) {
 export function coordinates(pt: Coords) {
   return pt.map((n) => n.toFixed(7)).join(", ");
 }
-export function googleMaps(place: Coords | string) {
+export function googleMaps(place: Coords | string, city: City) {
   return (
     "https://www.google.com/maps/search/?api=1&query=" +
     encodeURIComponent(
       typeof place === "string"
-        ? place + ", Bengaluru, India"
+        ? place + ", " + cities[city].name + ", Karnataka, India"
         : place.join(","),
     )
   );

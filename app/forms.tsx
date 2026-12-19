@@ -17,7 +17,6 @@ import {
   type Status,
   age,
   stamp,
-  areas,
   areaPoint,
   categories,
   severities,
@@ -26,6 +25,7 @@ import {
 import { Badge, Modal, Toolbar, type Actions } from "./ui";
 import { PinPicker, GoogleLink } from "./location";
 import { coordinates, type Place } from "@/lib/places";
+import { useCity } from "./city";
 import CityMap from "./map";
 
 export type SendAction = (data: object) => Promise<string | undefined>;
@@ -66,6 +66,7 @@ export function ReportForm({
   done: (id: string) => void;
   actions: Actions;
 }) {
+  const { city, name: cityName, areas, example } = useCity();
   const [draft, set] = useState<Draft>({
     category: categories[0],
     title: "",
@@ -137,8 +138,8 @@ export function ReportForm({
         }}
       >
         <p>
-          Share a neighborhood problem with the Bengaluru community. Reports and
-          photos are public.
+          Share a neighborhood problem with the {cityName} community. Reports
+          and photos are public.
         </p>
         <div className="field-grid">
           <label>
@@ -198,7 +199,7 @@ export function ReportForm({
               required
               minLength={2}
               maxLength={65}
-              placeholder="e.g. Indiranagar"
+              placeholder={"e.g. " + example[0]}
               value={draft.area}
               onChange={(e) => change({ area: e.target.value })}
             />
@@ -209,7 +210,7 @@ export function ReportForm({
               required
               minLength={2}
               maxLength={100}
-              placeholder="e.g. 100 Feet Road"
+              placeholder={"e.g. " + example[1]}
               value={draft.landmark}
               onChange={(e) => change({ landmark: e.target.value })}
             />
@@ -288,7 +289,7 @@ export function ReportForm({
           </div>
           {draft.googlePlaceId ? (
             <GoogleLink
-              value={draft.landmark || "Bengaluru"}
+              value={draft.landmark || cityName}
               id={draft.googlePlaceId}
               label="View attached Google Maps place"
             />
@@ -318,7 +319,7 @@ export function ReportForm({
             }}
             existing={draft.point}
             initialQuery={locationQuery}
-            center={areaPoint(draft.area)}
+            center={areaPoint(draft.area, city)}
             close={() => showMap(false)}
             save={(place) => {
               change({
@@ -414,6 +415,7 @@ export function Detail({
   copy: (v: string) => void;
 }) {
   const [error, warn] = useState("");
+  const { name: cityName } = useCity();
   const [editingPin, setEditingPin] = useState(false);
   const [comment, write] = useState("");
   const [status, choose] = useState<Status>(r.status);
@@ -446,7 +448,7 @@ export function Detail({
         <div>
           <h2>{r.title}</h2>
           <p className="where">
-            <MapPin size={15} /> {r.landmark}, {r.area}
+            <MapPin size={15} /> {r.landmark}, {r.area}, {cityName}
           </p>
         </div>
         {r.sample && (
@@ -539,7 +541,7 @@ export function Detail({
             pending={actions.pending}
             existing={r.approximate ? undefined : r.point}
             initialQuery={[r.landmark, r.area].join(", ")}
-            center={areaPoint(r.area)}
+            center={areaPoint(r.area, r.city)}
             close={() => setEditingPin(false)}
             save={(place) =>
               save(

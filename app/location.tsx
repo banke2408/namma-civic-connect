@@ -17,6 +17,8 @@ import {
 } from "@/lib/places";
 import type { Coords } from "@/lib/types";
 import { Modal } from "./ui";
+import { useCity } from "./city";
+import { useSuggestions } from "./suggestions";
 import CityMap from "./map";
 
 export function GoogleLink({
@@ -28,11 +30,12 @@ export function GoogleLink({
   id?: string;
   label?: string;
 }) {
+  const { city } = useCity();
   return (
     <a
       className="link google-link"
       href={
-        googleMaps(value) +
+        googleMaps(value, city) +
         (id ? "&query_place_id=" + encodeURIComponent(id) : "")
       }
       target="_blank"
@@ -57,12 +60,14 @@ export function PlaceSearch({
   onEdit?: () => void;
   onPending?: (active: boolean) => void;
 }) {
+  const { city, name: cityName } = useCity();
   const [query, type] = useState(initialQuery);
   const [results, setResults] = useState<Place[]>([]);
   const [busy, work] = useState("");
   const [error, warn] = useState("");
   const request = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  const suggestions = useSuggestions(query, select);
   function reset() {
     request.current++;
     setResults([]);
@@ -71,6 +76,7 @@ export function PlaceSearch({
     onPending?.(false);
   }
   function select(p: Place) {
+    suggestions.dismiss();
     reset();
     type(p.name || coordinates(p.point));
     onPlace(p);
@@ -89,9 +95,11 @@ export function PlaceSearch({
         if (request.current !== id) return;
         const point: Coords = [coords.latitude, coords.longitude];
         reset();
-        if (!inCity(point))
+        if (!inCity(point, city))
           return warn(
-            "Your device reported a position outside Bengaluru. Search or set the pin manually.",
+            "Your device reported a position outside " +
+              cityName +
+              ". Search or set the pin manually.",
           );
         select({
           point,
@@ -114,6 +122,7 @@ export function PlaceSearch({
     );
   }
   async function find() {
+    suggestions.dismiss();
     reset();
     const q = query.trim();
     if (q.length < 3) {
@@ -122,8 +131,8 @@ export function PlaceSearch({
     }
     const point = parseCoordinates(q);
     if (point) {
-      if (!inCity(point))
-        return warn("Enter latitude, then longitude, within Bengaluru.");
+      if (!inCity(point, city))
+        return warn("Enter latitude, then longitude, within " + cityName + ".");
       select({ point, name: "", area: "", detail: "Pasted coordinates" });
       return;
     }
@@ -138,14 +147,16 @@ export function PlaceSearch({
       const res = await fetch("/api/places", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ q }),
+        body: JSON.stringify({ q, city }),
       });
       const data = await res.json();
       if (request.current !== id) return;
       if (!res.ok) warn(data.error);
       else if (!data.places.length)
         warn(
-          "No Bengaluru matches. Try a nearby landmark or paste coordinates from Google Maps.",
+          "No " +
+            cityName +
+            " matches. Try a nearby landmark or paste coordinates from Google Maps.",
         );
       else setResults(data.places);
     } catch {
@@ -166,9 +177,11 @@ export function PlaceSearch({
   }, []);
   return (
     <div className="place-search">
-      <div className="row">
+      <div className="row place-line">
+        {suggestions.menu}
         <input
           type="search"
+          {...suggestions.inputProps}
           aria-label="Search locations"
           placeholder="Street, landmark or coordinates"
           value={query}
@@ -176,9 +189,11 @@ export function PlaceSearch({
           onChange={(e) => {
             type(e.target.value);
             reset();
+            suggestions.activate();
             onEdit?.();
           }}
           onKeyDown={(e) => {
+            if (suggestions.keyboard(e)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               void find();
@@ -273,6 +288,7 @@ export function PinPicker({
   close: () => void;
   pending?: boolean;
 }) {
+  const { city, name: cityName } = useCity();
   const [google, toggle] = useState(googleFirst);
   const [place, choose] = useState<Place | undefined>(
     existing ? { name: "", area: "", detail: "", point: existing } : undefined,
@@ -281,7 +297,8 @@ export function PinPicker({
   const [loading, wait] = useState(false);
   const map = useRef<HTMLDivElement>(null);
   function pick(point: Coords) {
-    if (!inCity(point)) return warn("Choose a spot within Bengaluru.");
+    if (!inCity(point, city))
+      return warn("Choose a spot within " + cityName + ".");
     warn("");
     choose({
       name: place?.name || "",
@@ -382,28 +399,42 @@ export function GoogleSearch({
   initialQuery?: string;
   attach?: (id: string, q: string) => void;
 }) {
+  const { city, name: cityName } = useCity();
   const [q, type] = useState(initialQuery);
   const [results, set] = useState<GoogleResult[]>([]);
   const [error, warn] = useState("");
   const [busy, work] = useState(false);
   const revision = useRef(0);
-  async function find() {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [cursor, highlight] = useState(-1);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      revision.current++;
+    },
+    [],
+  );
+  async function find(value = q) {
+    clearTimeout(timer.current);
+    const qText = value.trim();
+    if (/https?:\/\//i.test(qText) || parseCoordinates(qText))
+      return warn("Use Drop a pin for coordinates and map links.");
     const id = ++revision.current;
     set([]);
     warn("");
-    if (q.trim().length < 3) return warn("Type at least three characters.");
+    if (qText.length < 3) return warn("Type at least three characters.");
     work(true);
     try {
       const response = await fetch("/api/google-places", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ q }),
+        body: JSON.stringify({ q: qText, city }),
       });
       const data = await response.json();
       if (id !== revision.current) return;
       if (!response.ok) warn(data.error);
       else if (!data.places?.length)
-        warn("No matching places in Bengaluru. Try another name.");
+        warn("No matching places in " + cityName + ". Try another name.");
       else set(data.places);
     } catch {
       if (id === revision.current)
@@ -423,15 +454,56 @@ export function GoogleSearch({
           maxLength={170}
           onChange={(e) => {
             revision.current++;
-            type(e.target.value);
+            clearTimeout(timer.current);
+            highlight(-1);
+            const value = e.target.value;
+            type(value);
+            if (value.trim().length >= 3)
+              timer.current = setTimeout(() => void find(value), 450);
             warn("");
             set([]);
             work(false);
           }}
           onKeyDown={(e) => {
+            if (e.key === "Escape" && (results.length || busy)) {
+              e.preventDefault();
+              e.stopPropagation();
+              clearTimeout(timer.current);
+              revision.current++;
+              set([]);
+              highlight(-1);
+              work(false);
+              return;
+            }
+            if (
+              results.length &&
+              (e.key === "ArrowDown" || e.key === "ArrowUp")
+            ) {
+              e.preventDefault();
+              const next =
+                (cursor +
+                  (e.key === "ArrowDown" ? 1 : cursor < 0 ? 0 : -1) +
+                  results.length) %
+                results.length;
+              highlight(next);
+              e.currentTarget
+                .closest(".place-search")
+                ?.querySelectorAll(".google-result")
+                [next]?.scrollIntoView({ block: "nearest" });
+            }
             if (e.key === "Enter") {
               e.preventDefault();
-              void find();
+              const item = results[cursor];
+              if (item && attach) attach(item.id, q);
+              else if (item)
+                window.open(
+                  googleMaps(item.name, city) +
+                    "&query_place_id=" +
+                    encodeURIComponent(item.id),
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+              else void find();
             }
           }}
         />
@@ -439,7 +511,7 @@ export function GoogleSearch({
           className="primary"
           aria-label="Find Google place"
           type="button"
-          onClick={find}
+          onClick={() => void find()}
           disabled={busy}
         >
           {busy ? (
@@ -455,24 +527,35 @@ export function GoogleSearch({
           {error}
         </p>
       )}
-      {results.map((p) => (
-        <div className="google-result" key={p.id}>
-          <strong>{p.name}</strong>
-          <small>{p.detail}</small>
-          <div className="between">
-            <GoogleLink value={p.name} id={p.id} label="View on Google Maps" />
-            {attach && (
-              <button
-                type="button"
-                className="link"
-                onClick={() => attach(p.id, q)}
-              >
-                Use this place
-              </button>
-            )}
-          </div>
+      {results.length > 0 && (
+        <div className="google-dropdown">
+          {results.map((p, i) => (
+            <div
+              className={"google-result" + (cursor === i ? " highlighted" : "")}
+              key={p.id}
+            >
+              <strong>{p.name}</strong>
+              <small>{p.detail}</small>
+              <div className="between">
+                <GoogleLink
+                  value={p.name}
+                  id={p.id}
+                  label="View on Google Maps"
+                />
+                {attach && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => attach(p.id, q)}
+                  >
+                    Use this place
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       <span className="google-credit" translate="no">
         Google Maps
       </span>

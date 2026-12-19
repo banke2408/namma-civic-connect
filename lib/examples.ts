@@ -1,4 +1,11 @@
-import { areas, categories, severities, statuses, type Report } from "./types";
+import {
+  cities,
+  type City,
+  categories,
+  severities,
+  statuses,
+  type Report,
+} from "./types";
 type RecordRow = [
   number,
   number,
@@ -251,8 +258,171 @@ const rows: RecordRow[] = [
     "Rubbish is gathering around the market gate.",
   ],
 ];
-export function examples(now: number): Report[] {
-  return rows.map(
+const kalaburagiRows: RecordRow[] = [
+  [
+    0,
+    0,
+    2,
+    34,
+    "Jagat",
+    "Jagat Circle",
+    "Deep pothole near Jagat Circle",
+    "A large pothole on the approach to the circle is difficult to see after rain. Two-wheelers have to swerve to avoid it.",
+  ],
+  [
+    1,
+    1,
+    1,
+    21,
+    "Central Bus Stand",
+    "Bus stand entrance",
+    "Overflowing bins by the bus stand",
+    "Uncollected bags are spilling onto the path used by passengers.",
+  ],
+  [
+    2,
+    0,
+    2,
+    17,
+    "Station Road",
+    "Kalaburagi Junction",
+    "Streetlights out along Station Road",
+    "The road leading to the station is dark in the evening.",
+  ],
+  [
+    3,
+    1,
+    2,
+    13,
+    "Rajapura",
+    "Main road",
+    "Water leaking near the crossroads",
+    "Water from a damaged pipe has flooded the curb.",
+  ],
+  [
+    4,
+    0,
+    3,
+    39,
+    "Sedam Road",
+    "Bus stop",
+    "Open drain near the bus stop",
+    "A missing slab has left a gap in the pavement.",
+  ],
+  [
+    5,
+    2,
+    1,
+    16,
+    "University Campus",
+    "Gulbarga University",
+    "Tree branch across the campus road",
+    "A fallen branch is obstructing vehicles by the gate.",
+  ],
+  [
+    0,
+    2,
+    1,
+    8,
+    "Rauza",
+    "Dargah approach",
+    "Loose paving stones at the crossing",
+    "Several paving stones are raised above the footpath.",
+  ],
+  [
+    3,
+    2,
+    1,
+    7,
+    "Kotnoor",
+    "Main junction",
+    "Low water pressure near the junction",
+    "Water pressure has dropped across the neighborhood.",
+  ],
+  [
+    1,
+    0,
+    1,
+    11,
+    "Fort",
+    "Gulbarga Fort approach",
+    "Waste beside the fort road",
+    "Litter has collected by the roadside and needs clearing.",
+  ],
+  [
+    2,
+    2,
+    0,
+    10,
+    "Vidya Nagar",
+    "Market lane",
+    "Flickering light in the market lane",
+    "The streetlight at the far end flickers all evening.",
+  ],
+  [
+    4,
+    2,
+    1,
+    7,
+    "Hirapura",
+    "School lane",
+    "Clogged storm drain near school",
+    "Water is unable to drain after the rain.",
+  ],
+  [
+    0,
+    1,
+    1,
+    20,
+    "Aland Road",
+    "Service road",
+    "Faded pedestrian crossing",
+    "The road markings at this crossing are barely visible.",
+  ],
+  [
+    0,
+    2,
+    1,
+    12,
+    "Kusnoor",
+    "Buddha Vihar approach",
+    "Uneven footpath near the entrance",
+    "The paving has sunk along the edge of the walkway.",
+  ],
+  [
+    1,
+    2,
+    0,
+    8,
+    "Dargah Road",
+    "Corner shops",
+    "Litter outside the shops",
+    "Packaging has accumulated near the collection point.",
+  ],
+  [
+    5,
+    2,
+    1,
+    5,
+    "Brahmpur",
+    "Park entrance",
+    "Broken bench near the path",
+    "A slat on one of the park benches needs replacement.",
+  ],
+  [
+    0,
+    2,
+    2,
+    26,
+    "Ram Nagar",
+    "Residential lane",
+    "Damaged road after pipe repairs",
+    "The road needs resurfacing after recent utility work.",
+  ],
+];
+export function examples(now: number, city: City = "bengaluru"): Report[] {
+  const kalaburagi = city === "kalaburagi";
+  return (kalaburagi ? kalaburagiRows : rows).map(
     ([cat, state, level, votes, area, landmark, title, description], i) => {
       const created = now - ([2, 4, 7, 11, 18][i] ?? (i - 4) * 24) * 3600000;
       const comments = (
@@ -280,14 +450,19 @@ export function examples(now: number): Report[] {
         time: created + 600000 * (j + 1),
       }));
       return {
-        id: "CIV-" + new Date(now).getFullYear() + "-" + (1048 - i),
+        city,
+        id:
+          "CIV-" +
+          new Date(now).getFullYear() +
+          "-" +
+          ((kalaburagi ? 1024 : 1048) - i),
         category: categories[cat],
         title,
         description,
         votes,
         area,
         landmark,
-        point: areas[area],
+        point: cities[city].areas[area],
         approximate: true,
         author: "Anonymous",
         severity: severities[level],
@@ -298,17 +473,15 @@ export function examples(now: number): Report[] {
         mine: false,
         voted: false,
         comments,
-        history: statuses
-          .slice(0, state + 1)
-          .map((status, j) => ({
-            status,
-            time: created + j * 3600000,
-            note: [
-              "Added to the community feed",
-              "A resident reported that work has started.",
-              "The reporter confirmed the fix.",
-            ][j],
-          })),
+        history: statuses.slice(0, state + 1).map((status, j) => ({
+          status,
+          time: created + j * 3600000,
+          note: [
+            "Added to the community feed",
+            "A resident reported that work has started.",
+            "The reporter confirmed the fix.",
+          ][j],
+        })),
       };
     },
   );
