@@ -25,6 +25,7 @@ export type Report = {
   photo?: string;
   point?: Coords;
   approximate?: boolean;
+  googlePlaceId?: string;
   created: number;
   sample: boolean;
   status: Status;
@@ -43,6 +44,7 @@ export type Draft = Pick<
   | "category"
   | "severity"
   | "author"
+  | "googlePlaceId"
   | "point"
   | "photo"
 >;

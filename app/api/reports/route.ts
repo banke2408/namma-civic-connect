@@ -3,10 +3,13 @@ import { z } from "zod";
 import sharp from "sharp";
 import { categories, severities, statuses, areaPoint } from "@/lib/types";
 import { accessState, publicReports, saveImage } from "@/lib/store";
+import { inCity } from "@/lib/places";
 import { guard, fail } from "@/lib/http";
 
 const id = z.string().regex(/^CIV-\d{4}-\d{4,}$/);
 const author = z.string().trim().max(50);
+const locationPoint = z.tuple([z.number(), z.number()]).refine(inCity);
+const googleId = z.string().regex(/^[A-Za-z0-9_-]{8,350}$/);
 const input = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
@@ -17,13 +20,22 @@ const input = z.discriminatedUnion("action", [
     author,
     category: z.enum(categories),
     severity: z.enum(severities),
-    point: z
-      .tuple([
-        z.number().min(12.65).max(13.35),
-        z.number().min(77.25).max(77.95),
-      ])
-      .optional(),
+    point: locationPoint.optional(),
+    googlePlaceId: googleId.optional(),
     photo: z.string().max(3000000).optional(),
+  }),
+  z.object({
+    action: z.literal("googlePin"),
+    id,
+    googlePlaceId: googleId,
+    landmark: z.string().trim().min(2).max(100).optional(),
+  }),
+  z.object({
+    action: z.literal("pin"),
+    id,
+    point: locationPoint,
+    landmark: z.string().trim().min(2).max(100).optional(),
+    area: z.string().trim().min(2).max(65).optional(),
   }),
   z.object({ action: z.literal("vote"), id, active: z.boolean() }),
   z.object({
@@ -141,8 +153,9 @@ export async function POST(req: NextRequest) {
           category,
           severity,
           author: author || "Anonymous",
-          point: point || areaPoint(area),
-          approximate: !point,
+          point: point || (payload.googlePlaceId ? undefined : areaPoint(area)),
+          googlePlaceId: point ? undefined : payload.googlePlaceId,
+          approximate: !point && !payload.googlePlaceId,
           photo,
           created: now,
           status: "Open",
@@ -181,6 +194,21 @@ export async function POST(req: NextRequest) {
           throw new Invalid(
             "Only the original reporter can update this issue.",
           );
+        if (payload.action === "pin" || payload.action === "googlePin") {
+          report.point = payload.action === "pin" ? payload.point : undefined;
+          report.googlePlaceId =
+            payload.action === "googlePin" ? payload.googlePlaceId : undefined;
+          if (payload.landmark) report.landmark = payload.landmark;
+          if (payload.action === "pin" && payload.area)
+            report.area = payload.area;
+          report.approximate = false;
+          report.history.push({
+            time: now,
+            status: report.status,
+            note: "The reporter updated the map pin.",
+          });
+          return;
+        }
         if (payload.status === report.status && !payload.note)
           throw new Invalid("Add a note or choose a different status.");
         report.status = payload.status;

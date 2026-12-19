@@ -44,6 +44,8 @@ import {
   type Actions,
 } from "./ui";
 import { ReportForm, Detail } from "./forms";
+import { PlaceSearch, GoogleLink, GoogleSearch } from "./location";
+import { coordinates, inCity, type Place } from "@/lib/places";
 import CityMap from "./map";
 import { Chat } from "./chat";
 
@@ -129,6 +131,9 @@ export default function Home() {
   const [search, query] = useState("");
   const [order, sort] = useState(orders[0]);
   const [map, showMap] = useState(false);
+  const [focusPlace, focusOn] = useState<Place>();
+  const [startPoint, startAt] = useState<Place>();
+  const [mapQuery, setMapQuery] = useState("");
   const [limit, more] = useState(6);
   const [tab, selectTab] = useState("Submitted");
   const [selected, select] = useState("");
@@ -179,6 +184,8 @@ export default function Home() {
     query("");
     sort(orders[0]);
     showMap(false);
+    focusOn(undefined);
+    setMapQuery("");
     more(6);
     selectTab("Submitted");
     window.scrollTo({ top: 0 });
@@ -327,7 +334,17 @@ export default function Home() {
     setTrackError("");
     setPanel("track");
   };
-  const showReport = () => setPanel("report");
+  const showReport = () => {
+    startAt(undefined);
+    setPanel("report");
+  };
+  function findOnMap(place?: Place) {
+    const q = place ? "" : search.trim();
+    showFeed({});
+    focusOn(place);
+    setMapQuery(q);
+    showMap(true);
+  }
   function changeFilters(f: Filter) {
     apply(f);
     savePrefs({ hide: f.hide });
@@ -461,6 +478,15 @@ export default function Home() {
             type="search"
             placeholder="Search issues, area or ID…"
             aria-label="Search issues"
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                search.trim().length >= 3 &&
+                !filtered.length &&
+                community
+              )
+                findOnMap();
+            }}
             value={search}
             onChange={(e) => {
               query(e.target.value);
@@ -498,6 +524,12 @@ export default function Home() {
           </select>
         </label>
       </div>
+      {community && search.trim().length >= 3 && !/^#?CIV-/i.test(search) && (
+        <button className="link find-on-map" onClick={() => findOnMap()}>
+          <MapPin size={16} />
+          Find “{search.trim().slice(0, 48)}” on the map
+        </button>
+      )}
       {!!active.length && (
         <div className="tags">
           {active.map(([k, v]) => (
@@ -516,6 +548,87 @@ export default function Home() {
     <div className="card empty">
       <LoaderCircle className="spin" />
       Loading issues…
+    </div>
+  ) : map ? (
+    <div className="card map-card">
+      <PlaceSearch
+        key={mapQuery}
+        initialQuery={mapQuery}
+        auto={!!mapQuery}
+        onEdit={() => focusOn(undefined)}
+        onPlace={focusOn}
+      />
+      {focusPlace && (
+        <div className="map-focus">
+          <div className="between">
+            <strong>{focusPlace.name || coordinates(focusPlace.point)}</strong>
+            <button
+              className="icon-button"
+              aria-label="Clear map location"
+              onClick={() => focusOn(undefined)}
+            >
+              <X size={17} />
+            </button>
+          </div>
+          {focusPlace.accuracy !== undefined && (
+            <p>Device accuracy ±{Math.ceil(focusPlace.accuracy)} m.</p>
+          )}
+          <p>Drag the purple pin or tap the map to refine the location.</p>
+          <div className="between pin-info">
+            <GoogleLink value={focusPlace.point} />
+            <button
+              className="link"
+              disabled={(focusPlace.accuracy ?? 0) > 50}
+              onClick={() => {
+                startAt(focusPlace);
+                setPanel("report");
+              }}
+            >
+              <Plus size={16} />
+              Report here
+            </button>
+          </div>
+        </div>
+      )}
+      <CityMap
+        reports={filtered}
+        open={open}
+        point={focusPlace?.point}
+        accuracy={focusPlace?.accuracy}
+        pick={
+          focusPlace
+            ? (point) => {
+                if (!inCity(point))
+                  return toast("Choose a location within Bengaluru.");
+                focusOn({ ...focusPlace, point, accuracy: undefined });
+              }
+            : undefined
+        }
+      />
+      <div className="map-info">
+        {statuses.map((s) => (
+          <Badge key={s} status={s} />
+        ))}
+      </div>
+      <p>
+        {filtered.length
+          ? "Pins show selected spots. Dashed circles show approximate areas. Select a marker for details."
+          : "No matching reports. You can still search the map."}
+      </p>
+      {filtered.some((r) => !r.point) && (
+        <details className="unmapped">
+          <summary>
+            Reports without map pins ({filtered.filter((r) => !r.point).length})
+          </summary>
+          {filtered
+            .filter((r) => !r.point)
+            .map((r) => (
+              <button className="link" key={r.id} onClick={() => open(r)}>
+                {r.title}
+              </button>
+            ))}
+        </details>
+      )}
     </div>
   ) : !filtered.length ? (
     <Empty>
@@ -563,20 +676,6 @@ export default function Home() {
         </>
       )}
     </Empty>
-  ) : map ? (
-    <div className="card map-card">
-      <CityMap reports={filtered} open={open} />
-      <div className="map-info">
-        {statuses.map((s) => (
-          <Badge key={s} status={s} />
-        ))}
-      </div>
-      <p>
-        Showing {filtered.filter((r) => r.point).length} of {filtered.length}{" "}
-        issues with a pin or known area. Locations without pins are approximate.
-        Select a marker to see details.
-      </p>
-    </div>
   ) : (
     <>
       {filtered.slice(0, limit).map((r) => (
@@ -711,6 +810,7 @@ export default function Home() {
       <Chat report={showReport} track={showTrack} reports={reports} />
       {panel === "report" && (
         <ReportForm
+          startingPlace={startPoint}
           close={close}
           reports={reports}
           name={prefs.name}
@@ -926,6 +1026,12 @@ export default function Home() {
       )}
       {panel === "area" && (
         <Modal title="Choose Your Area" close={close}>
+          <PlaceSearch onPlace={findOnMap} />
+          <details className="more-search">
+            <summary>Search Google Maps</summary>
+            <GoogleSearch />
+          </details>
+          <h3 className="area-heading">Filter by area</h3>
           <div className="areas">
             {["", ...locationOptions].map((a) => (
               <button key={a} onClick={() => showFeed({ area: a })}>
@@ -1017,6 +1123,26 @@ export default function Home() {
               Namma Civic Connect is an independent Bengaluru community board.
               Posting here doesn’t notify government agencies or emergency
               services. Status updates come from the original reporter.
+            </p>
+            <p>
+              Location searches go to Photon or Google Maps. GPS is requested
+              only when you choose it. A submitted pin or Google place link is
+              public.{" "}
+              <a
+                href="https://policies.google.com/privacy"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Google Privacy Policy
+              </a>{" "}
+              ·{" "}
+              <a
+                href="https://maps.google.com/help/terms_maps/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Google Maps Terms
+              </a>
             </p>
             <p>
               Reports, locations, photos, public names and comments are visible

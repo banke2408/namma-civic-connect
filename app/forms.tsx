@@ -5,11 +5,9 @@ import {
   ImagePlus,
   MapPinned,
   Send,
-  LocateFixed,
   X,
   TriangleAlert,
   ArrowBigUp,
-  ChevronDown,
   Copy,
   MapPin,
 } from "lucide-react";
@@ -17,7 +15,6 @@ import {
   type Report,
   type Draft,
   type Status,
-  type Coords,
   age,
   stamp,
   areas,
@@ -27,6 +24,8 @@ import {
   statuses,
 } from "@/lib/types";
 import { Badge, Modal, Toolbar, type Actions } from "./ui";
+import { PinPicker, GoogleLink } from "./location";
+import { coordinates, type Place } from "@/lib/places";
 import CityMap from "./map";
 
 export type SendAction = (data: object) => Promise<string | undefined>;
@@ -56,7 +55,9 @@ export function ReportForm({
   send,
   done,
   actions,
+  startingPlace,
 }: {
+  startingPlace?: Place;
   close: () => void;
   reports: Report[];
   name: string;
@@ -69,16 +70,22 @@ export function ReportForm({
     category: categories[0],
     title: "",
     description: "",
-    landmark: "",
-    area,
+    landmark: startingPlace?.name.slice(0, 100) || "",
+    area: startingPlace?.area.slice(0, 65) || area,
+    point: startingPlace?.point,
     author: name,
     severity: "Medium",
   });
   const [anonymous, anon] = useState(true);
+  const locationQuery =
+    draft.landmark.trim().length >= 3
+      ? [draft.landmark, draft.area].filter(Boolean).join(", ")
+      : "";
+  const [googleFirst, googleMode] = useState(false);
   const [map, showMap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, warn] = useState("");
-  const [locating, locate] = useState(false);
+
   const change = (update: Partial<Draft>) => {
     warn("");
     set((d) => ({ ...d, ...update }));
@@ -108,27 +115,6 @@ export function ReportForm({
     } finally {
       setBusy(false);
     }
-  }
-  function locateMe() {
-    if (!navigator.geolocation)
-      return warn("Geolocation is unavailable. Select a pin on the map.");
-    locate(true);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        locate(false);
-        choose([coords.latitude, coords.longitude]);
-      },
-      () => {
-        locate(false);
-        warn("Location unavailable. Tap the map to choose a point instead.");
-      },
-      { timeout: 10000 },
-    );
-  }
-  function choose(pt: Coords) {
-    if (pt[0] < 12.65 || pt[0] > 13.35 || pt[1] < 77.25 || pt[1] > 77.95)
-      return warn("Please select a point within Bengaluru.");
-    change({ point: pt });
   }
   return (
     <Modal wide close={close} title="Report an Issue">
@@ -214,9 +200,7 @@ export function ReportForm({
               maxLength={65}
               placeholder="e.g. Indiranagar"
               value={draft.area}
-              onChange={(e) =>
-                change({ area: e.target.value, point: undefined })
-              }
+              onChange={(e) => change({ area: e.target.value })}
             />
           </label>
           <label>
@@ -260,44 +244,92 @@ export function ReportForm({
             ))}
           </section>
         )}
-        <button type="button" className="link" onClick={() => showMap(!map)}>
-          <MapPinned size={17} />
-          {draft.point
-            ? "Map pin added"
-            : map
-              ? "Hide map"
-              : "Add a map pin (optional)"}{" "}
-          <ChevronDown size={15} />
-        </button>
-        {map && (
-          <div>
-            <div className="between loc">
-              <p>Tap a public location on the map.</p>
+        <section className="location-field">
+          <div className="between">
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                googleMode(false);
+                showMap(true);
+              }}
+            >
+              <MapPinned size={17} />
+              {draft.googlePlaceId
+                ? "Change place"
+                : draft.point
+                  ? "Adjust pin"
+                  : draft.landmark.trim().length >= 3
+                    ? "Find on map"
+                    : "Add a map pin"}
+            </button>
+            {draft.point || draft.googlePlaceId ? (
               <button
-                className="link"
                 type="button"
-                disabled={locating}
-                onClick={locateMe}
-              >
-                <LocateFixed size={16} />
-                {locating ? "Locating…" : "Use my location"}
-              </button>
-            </div>
-            <CityMap
-              pick={choose}
-              point={draft.point}
-              center={areaPoint(draft.area)}
-            />
-            {draft.point && (
-              <button
-                className="link"
-                type="button"
-                onClick={() => change({ point: undefined })}
+                className="remove-pin"
+                onClick={() =>
+                  change({ point: undefined, googlePlaceId: undefined })
+                }
               >
                 Remove pin
               </button>
+            ) : (
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  googleMode(true);
+                  showMap(true);
+                }}
+              >
+                Google Maps
+              </button>
             )}
           </div>
+          {draft.googlePlaceId ? (
+            <GoogleLink
+              value={draft.landmark || "Bengaluru"}
+              id={draft.googlePlaceId}
+              label="View attached Google Maps place"
+            />
+          ) : draft.point ? (
+            <div className="between pin-info">
+              <strong>{coordinates(draft.point)}</strong>
+              <GoogleLink value={draft.point} />
+            </div>
+          ) : (
+            <p>
+              Search a street or landmark, use GPS or paste coordinates. Without
+              a pin, only the area will be shown.
+            </p>
+          )}
+        </section>
+        {map && (
+          <PinPicker
+            googleFirst={googleFirst || !!draft.googlePlaceId}
+            attach={(id, q) => {
+              change({
+                point: undefined,
+                googlePlaceId: id,
+                landmark:
+                  q === locationQuery ? draft.landmark : q.trim().slice(0, 100),
+              });
+              showMap(false);
+            }}
+            existing={draft.point}
+            initialQuery={locationQuery}
+            center={areaPoint(draft.area)}
+            close={() => showMap(false)}
+            save={(place) => {
+              change({
+                point: place.point,
+                googlePlaceId: undefined,
+                landmark: place.name.slice(0, 100) || draft.landmark,
+                area: place.area.slice(0, 65) || draft.area,
+              });
+              showMap(false);
+            }}
+          />
         )}
         {draft.photo ? (
           <div className="upload-preview">
@@ -356,10 +388,7 @@ export function ReportForm({
             {error}
           </p>
         )}
-        <button
-          disabled={busy || actions.pending || locating}
-          className="primary"
-        >
+        <button disabled={busy || actions.pending || map} className="primary">
           {actions.pending ? "Submitting…" : "Submit Report"} <Send size={16} />
         </button>
       </form>
@@ -385,6 +414,7 @@ export function Detail({
   copy: (v: string) => void;
 }) {
   const [error, warn] = useState("");
+  const [editingPin, setEditingPin] = useState(false);
   const [comment, write] = useState("");
   const [status, choose] = useState<Status>(r.status);
   const [note, setNote] = useState("");
@@ -441,15 +471,88 @@ export function Detail({
           Reported by {r.author} · {stamp(r.created)} IST
         </small>
         <Toolbar r={r} actions={actions} />
-        {r.point && (
-          <details>
-            <summary>
-              {r.approximate
-                ? "Area map (approximate)"
-                : "View pinned location"}
-            </summary>
-            <MapWhenOpen r={r} />
-          </details>
+        <div className="report-location">
+          <div className="between pin-info">
+            <GoogleLink
+              id={r.googlePlaceId}
+              value={
+                r.point && !r.approximate
+                  ? r.point
+                  : [r.landmark, r.area].join(", ")
+              }
+              label={
+                r.googlePlaceId || (r.point && !r.approximate)
+                  ? "Open in Google Maps"
+                  : "Search Google Maps"
+              }
+            />
+            {r.mine && (
+              <button className="link" onClick={() => setEditingPin(true)}>
+                <MapPinned size={16} />
+                {r.googlePlaceId
+                  ? "Change place"
+                  : r.approximate || !r.point
+                    ? "Add pin"
+                    : "Adjust pin"}
+              </button>
+            )}
+          </div>
+          {r.point && !r.approximate ? (
+            <button
+              className="link coord-copy"
+              onClick={() => copy(coordinates(r.point!))}
+            >
+              {coordinates(r.point)} <Copy size={14} />
+            </button>
+          ) : r.googlePlaceId ? (
+            <small>Named place selected by the reporter.</small>
+          ) : (
+            <small>No exact pin was provided. The address is a guide.</small>
+          )}
+          {r.point && (
+            <details>
+              <summary>
+                {r.approximate
+                  ? "Area map (approximate)"
+                  : "View pinned location"}
+              </summary>
+              <MapWhenOpen r={r} />
+            </details>
+          )}
+        </div>
+        {editingPin && (
+          <PinPicker
+            googleFirst={!!r.googlePlaceId}
+            attach={(id, q) =>
+              save(
+                {
+                  action: "googlePin",
+                  googlePlaceId: id,
+                  landmark:
+                    q === [r.landmark, r.area].join(", ")
+                      ? undefined
+                      : q.trim().slice(0, 100),
+                },
+                () => setEditingPin(false),
+              )
+            }
+            pending={actions.pending}
+            existing={r.approximate ? undefined : r.point}
+            initialQuery={[r.landmark, r.area].join(", ")}
+            center={areaPoint(r.area)}
+            close={() => setEditingPin(false)}
+            save={(place) =>
+              save(
+                {
+                  action: "pin",
+                  point: place.point,
+                  landmark: place.name.slice(0, 100) || undefined,
+                  area: place.area.slice(0, 65) || undefined,
+                },
+                () => setEditingPin(false),
+              )
+            }
+          />
         )}
         <h3>Status Timeline</h3>
         <div className="timeline">
