@@ -1,3 +1,40 @@
 # Namma Civic Connect
 
-A neighborhood issue board for Bengaluru. Residents can document problems, support existing reports, and share progress with a tracking ID. This is an independent community project, with no automatic submissions to municipal authorities.
+A neighborhood issue board for Bengaluru. Residents can document problems, support existing reports and share progress by tracking ID. This is an independent community project. Reports do not go to municipal authorities.
+
+![Illustrated Bengaluru skyline](./public/bengaluru.webp)
+
+## Resident experience
+
+- Report a problem by category, severity, ward or area and landmark. Add an optional photo or map pin. Anonymous posting is the default.
+- Get a CIV tracking ID and a shareable link. The original browser can post status updates and resolution notes.
+- Search, sort, filter, comment, upvote and bookmark issues. See similar reports while filling in the form.
+- Browse a Leaflet map with OpenStreetMap tiles. For known areas without explicit pins, markers show approximate neighborhood centers.
+- Follow updates through My Reports and in-app notifications. The feed and dashboard refresh every 45 seconds while visible.
+- Ask Namma AI for reporting help in English or Kannada. The assistant checks tracking IDs locally. Other chat messages go to Google Gemini through a server route.
+
+The initial feed includes 24 fictional examples with generated artwork, sample votes and comments. Hide them in Filters or the dashboard to see resident-only statistics. Artwork prompts are in [docs/artwork.md](./docs/artwork.md).
+
+## Local development
+
+Use Node.js 24 and npm. Install packages with `npm ci`, copy `.env.example` to `.env.local`, and start the app with `npm run dev`. Open http://localhost:3000.
+
+Set `GEMINI_API_KEY` for AI replies. With no `BLOB_READ_WRITE_TOKEN`, local changes stay in the ignored `.data` folder. Keep production storage separate from local development and tests. Never prefix either credential with NEXT_PUBLIC.
+
+Run `npm run check` for type checking and `npm run build` for a production build. For the two-browser test use a fresh local server and local data only. It adds a report, photo, vote and comment.
+
+```sh
+npx playwright install chromium
+TEST_URL=http://localhost:3000 npm test
+```
+
+Alternatively, set `CHROME_CHANNEL=chrome` to test with installed Chrome.
+
+## Hosting and operations
+
+Deploy as a Next.js app on Vercel. Connect a private Vercel Blob store, add GEMINI_API_KEY as a sensitive server variable and redeploy. The application uses the Mumbai region. Avoid connecting untrusted previews to live data.
+
+- A random HTTP-only resident cookie associates reports and votes with a browser. Names are self-selected. There are no verified municipal accounts. Clearing cookies loses owner access. Local storage holds bookmarks and preferences.
+- Public reports, comments and photos are visible to anyone. The image service re-encodes uploads to WebP. Avoid private information. Client requests never receive the owner or voter identifiers.
+- Private Blob stores photos separately and a single JSON index with ETag-guarded writes for the community dataset. This design is intended for a small pilot. Back up the store, plan moderation, move to a database with pagination and add shared abuse controls before citywide use.
+- Chat and submissions have per-instance request limits. Monitor provider usage and quotas. These limits are not global spending caps.

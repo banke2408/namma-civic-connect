@@ -8,3 +8,4 @@ node_modules
 .data
 test-results
 *.log
+next-env.d.ts

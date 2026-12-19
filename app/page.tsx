@@ -1,0 +1,1045 @@
+"use client";
+import { createPortal } from "react-dom";
+import { useState, useEffect, useRef, type ReactNode } from "react";
+import {
+  ArrowDownWideNarrow,
+  ArrowRight,
+  Bell,
+  Bookmark,
+  ChartNoAxesCombined,
+  Check,
+  ChevronDown,
+  ClipboardList,
+  Copy,
+  House,
+  List,
+  LoaderCircle,
+  Map as MapIcon,
+  MapPin,
+  Plus,
+  ScanSearch,
+  Search,
+  SlidersHorizontal,
+  UserRound,
+  X,
+} from "lucide-react";
+import {
+  categories,
+  statuses,
+  severities,
+  age,
+  code,
+  areas,
+  type Report,
+  type Category,
+  type Severity,
+  type Status,
+} from "@/lib/types";
+import {
+  ReportCard,
+  Overview,
+  Breakdown,
+  Modal,
+  Badge,
+  type Actions,
+} from "./ui";
+import { ReportForm, Detail } from "./forms";
+import CityMap from "./map";
+import { Chat } from "./chat";
+
+type Page = "Community Feed" | "Dashboard" | "My Reports";
+type Panel =
+  | "report"
+  | "track"
+  | "success"
+  | "detail"
+  | "filters"
+  | "profile"
+  | "notifications"
+  | "area"
+  | "share"
+  | "about"
+  | "";
+const nav = [
+  ["Community Feed", House],
+  ["Dashboard", ChartNoAxesCombined],
+  ["My Reports", ClipboardList],
+] as const;
+const initial = {
+  status: "" as Status | "",
+  category: "" as Category | "",
+  severity: "" as Severity | "",
+  area: "",
+  hide: false,
+};
+type Filter = typeof initial;
+type Prefs = { name: string; saved: string[]; hide: boolean; seen: number };
+const defaults: Prefs = { name: "", saved: [], hide: false, seen: 0 };
+const orders = [
+  "Newest",
+  "Most upvoted",
+  "Highest severity",
+  "Recently updated",
+  "Oldest",
+];
+function latest(r: Report) {
+  return Math.max(
+    r.created,
+    r.comments.at(-1)?.time || 0,
+    r.history.at(-1)?.time || 0,
+  );
+}
+function sortOrder(a: Report, b: Report, order: string) {
+  switch (order) {
+    case orders[1]:
+      return b.votes - a.votes;
+    case orders[2]:
+      return severities.indexOf(b.severity) - severities.indexOf(a.severity);
+    case orders[3]:
+      return latest(b) - latest(a);
+    case orders[4]:
+      return a.created - b.created;
+    default:
+      return b.created - a.created;
+  }
+}
+function Empty({ children }: { children: ReactNode }) {
+  return (
+    <div className="card empty">
+      <Search size={28} />
+      {children}
+    </div>
+  );
+}
+function linkTo(r: Report) {
+  return location.origin + "/?issue=" + r.id;
+}
+
+export default function Home() {
+  const [page, setPage] = useState<Page>("Community Feed");
+  const [panel, setPanel] = useState<Panel>("");
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loading, load] = useState(true);
+  const [failure, fail] = useState("");
+  const [pending, busy] = useState(false);
+  const [prefs, preferences] = useState(defaults);
+  const [notice, notify] = useState("");
+  const [filter, apply] = useState(initial);
+  const [draft, edit] = useState(initial);
+  const [search, query] = useState("");
+  const [order, sort] = useState(orders[0]);
+  const [map, showMap] = useState(false);
+  const [limit, more] = useState(6);
+  const [tab, selectTab] = useState("Submitted");
+  const [selected, select] = useState("");
+  const [track, setTrack] = useState("");
+  const [trackError, setTrackError] = useState("");
+  const [focus, comments] = useState(false);
+  const [alias, rename] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const revision = useRef(0);
+  const current = reports.find((r) => r.id === selected);
+  const community = page === "Community Feed";
+  const personal = page === "My Reports";
+  const residentReports = reports.filter(
+    (r) => r.mine || prefs.saved.includes(r.id),
+  );
+  const notifications = [...residentReports].sort(
+    (a, b) => latest(b) - latest(a),
+  );
+  const unread = notifications.some((r) => latest(r) > prefs.seen);
+  function toast(value: string) {
+    clearTimeout(timer.current);
+    notify(value);
+    timer.current = setTimeout(() => notify(""), 2900);
+  }
+  function savePrefs(changes: Partial<Prefs>) {
+    const p = { ...prefs, ...changes };
+    preferences(p);
+    try {
+      localStorage.setItem("namma-prefs", JSON.stringify(p));
+    } catch {
+      toast("Your browser blocked saving preferences.");
+    }
+  }
+  function close() {
+    setPanel("");
+    if (location.search) history.replaceState(null, "", "/");
+  }
+  function open(r: Report, focusComments = false) {
+    select(r.id);
+    comments(focusComments);
+    setPanel("detail");
+    history.replaceState(null, "", "/?issue=" + r.id);
+  }
+  function go(p: Page, filters: Partial<Filter> = {}) {
+    setPage(p);
+    close();
+    apply({ ...initial, hide: prefs.hide, ...filters });
+    query("");
+    sort(orders[0]);
+    showMap(false);
+    more(6);
+    selectTab("Submitted");
+    window.scrollTo({ top: 0 });
+  }
+  function showFeed(partial: Partial<Filter>) {
+    go("Community Feed", partial);
+    requestAnimationFrame(() =>
+      document
+        .querySelector("#feed")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+  function refresh(first = false) {
+    const v = ++revision.current;
+    fetch("/api/reports", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw Error(data.error);
+        if (v !== revision.current) return;
+        setReports(data.reports);
+        fail("");
+        if (first) {
+          const target = new URLSearchParams(location.search).get("issue");
+          if (target) {
+            const r = data.reports.find(
+              (item: Report) => item.id === code(target),
+            );
+            if (r) open(r);
+            else {
+              setTrack(target);
+              setTrackError("Report not found. Check your tracking ID.");
+              setPanel("track");
+            }
+          }
+        }
+      })
+      .catch(() => {
+        if (v === revision.current)
+          fail("Couldn’t refresh issues. Please check your connection.");
+      })
+      .finally(() => load(false));
+  }
+  useEffect(() => {
+    try {
+      const p = {
+        ...defaults,
+        ...JSON.parse(localStorage.getItem("namma-prefs") || "{}"),
+      };
+      preferences(p);
+      apply({ ...initial, hide: p.hide });
+    } catch {}
+    refresh(true);
+    const t = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 45000);
+    function visible() {
+      if (!document.hidden) refresh();
+    }
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+  async function send(data: object) {
+    busy(true);
+    revision.current++;
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const result = await res.json();
+      if (!res.ok) throw Error(result.error);
+      revision.current++;
+      setReports(result.reports);
+      fail("");
+      return result.newId as string | undefined;
+    } finally {
+      busy(false);
+    }
+  }
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast("Copied to clipboard");
+    } catch {
+      toast("Select the text to copy it manually.");
+    }
+  }
+  const actions: Actions = {
+    open,
+    pending,
+    saved: prefs.saved,
+    save(r) {
+      const saved = prefs.saved.includes(r.id);
+      savePrefs({
+        saved: saved
+          ? prefs.saved.filter((id) => id !== r.id)
+          : [...prefs.saved, r.id],
+      });
+      toast(saved ? "Bookmark removed" : "Saved to My Reports");
+    },
+    share(r) {
+      select(r.id);
+      setPanel("share");
+    },
+    vote(r) {
+      send({ action: "vote", id: r.id, active: !r.voted }).catch((e) =>
+        toast(e.message),
+      );
+    },
+  };
+  const visible = reports.filter((r) => !prefs.hide || !r.sample);
+  const people = reports.filter((r) =>
+    tab === "Submitted"
+      ? r.mine
+      : tab === "Saved"
+        ? prefs.saved.includes(r.id)
+        : r.voted,
+  );
+  const filtered = (personal ? people : visible)
+    .filter(
+      (r) =>
+        (!filter.area || r.area === filter.area) &&
+        (!filter.status || r.status === filter.status) &&
+        (!filter.category || r.category === filter.category) &&
+        (!filter.severity || r.severity === filter.severity) &&
+        [r.title, r.description, r.id, r.landmark, r.area, r.category, r.status]
+          .join(" ")
+          .toUpperCase()
+          .includes(code(search)),
+    )
+    .sort((a, b) => sortOrder(a, b, order));
+  const locationOptions = Array.from(
+    new Set([...Object.keys(areas), ...reports.map((r) => r.area)]),
+  ).sort();
+  const active = Object.entries(filter).filter(([k, v]) => k !== "hide" && !!v);
+  const showProfile = () => {
+    rename(prefs.name);
+    setPanel("profile");
+  };
+  const showTrack = () => {
+    setTrack("");
+    setTrackError("");
+    setPanel("track");
+  };
+  const showReport = () => setPanel("report");
+  function changeFilters(f: Filter) {
+    apply(f);
+    savePrefs({ hide: f.hide });
+    more(6);
+    close();
+  }
+  function clear() {
+    apply({ ...initial, hide: prefs.hide });
+    query("");
+    more(6);
+  }
+  const statusPick = (s: Status | "") => showFeed({ status: s });
+  const categoryPick = (c: Category) => showFeed({ category: c });
+  const header = (
+    <header>
+      <div className="frame head-inner">
+        <button className="brand" onClick={() => go("Community Feed")}>
+          <img src="/mark.svg" alt="" />
+          <span>
+            <em>Namma</em> Civic Connect
+          </span>
+        </button>
+        <nav>
+          {nav.map(([p, Icon]) => (
+            <button
+              key={p}
+              className={page === p ? "active" : ""}
+              onClick={() => go(p)}
+              aria-current={page === p ? "page" : undefined}
+            >
+              <Icon size={18} />
+              {p}
+            </button>
+          ))}
+        </nav>
+        <div className="utilities">
+          <button
+            className="location"
+            aria-label="Choose neighborhood"
+            onClick={() => setPanel("area")}
+          >
+            <MapPin size={18} />
+            <span>{filter.area || "Bengaluru"}</span>
+            <ChevronDown size={15} />
+          </button>
+          <button
+            className="bell icon-button"
+            aria-label="Notifications"
+            onClick={() => {
+              setPanel("notifications");
+              savePrefs({ seen: Date.now() });
+            }}
+          >
+            <Bell size={21} />
+            {unread && <i />}
+          </button>
+          <button
+            className="avatar"
+            aria-label="Resident preferences"
+            onClick={showProfile}
+          >
+            {prefs.name ? (
+              prefs.name.slice(0, 1).toUpperCase()
+            ) : (
+              <UserRound size={21} />
+            )}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+  const hero = (
+    <section className="hero">
+      <img className="city" src="/bengaluru.webp" alt="" fetchPriority="high" />
+      <div className="hero-content">
+        <h1>
+          Your city. <em>Your voice.</em>
+        </h1>
+        <p>Report local issues and track fixes across Bengaluru.</p>
+        <div className="row">
+          <button className="primary" onClick={showReport}>
+            <Plus size={21} />
+            Report an Issue
+          </button>
+          <button className="secondary" onClick={showTrack}>
+            <ScanSearch size={19} />
+            Track Issue
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+  const controls = (
+    <>
+      <div className="feed-head between">
+        <h2>{personal ? "My Reports" : "Community Feed"}</h2>
+        <div className="switch">
+          <button
+            className={!map ? "chosen" : ""}
+            onClick={() => showMap(false)}
+          >
+            <List size={17} />
+            List
+          </button>
+          <button className={map ? "chosen" : ""} onClick={() => showMap(true)}>
+            <MapIcon size={17} />
+            Map
+          </button>
+        </div>
+      </div>
+      {personal && (
+        <div className="mytabs">
+          {["Submitted", "Saved", "Upvoted"].map((t) => (
+            <button
+              key={t}
+              className={tab === t ? "chosen" : ""}
+              onClick={() => {
+                selectTab(t);
+                clear();
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="search-row">
+        <div className="search">
+          <Search size={19} />
+          <input
+            type="search"
+            placeholder="Search issues, area or ID…"
+            aria-label="Search issues"
+            value={search}
+            onChange={(e) => {
+              query(e.target.value);
+              more(6);
+            }}
+          />
+        </div>
+        <button
+          className={"control" + (active.length ? " marked" : "")}
+          onClick={() => {
+            edit(filter);
+            setPanel("filters");
+          }}
+          aria-label="Filters"
+        >
+          <SlidersHorizontal size={17} />
+          <span>Filters</span>
+          {active.length || ""}
+        </button>
+        <label className="control sort">
+          <ArrowDownWideNarrow size={18} />
+          <span>{order}</span>
+          <ChevronDown size={15} />
+          <select
+            aria-label="Sort reports"
+            value={order}
+            onChange={(e) => {
+              sort(e.target.value);
+              more(6);
+            }}
+          >
+            {orders.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {!!active.length && (
+        <div className="tags">
+          {active.map(([k, v]) => (
+            <button key={k} onClick={() => apply({ ...filter, [k]: "" })}>
+              {v} <X size={14} />
+            </button>
+          ))}
+          <button className="link" onClick={clear}>
+            Clear all
+          </button>
+        </div>
+      )}
+    </>
+  );
+  const list = loading ? (
+    <div className="card empty">
+      <LoaderCircle className="spin" />
+      Loading issues…
+    </div>
+  ) : !filtered.length ? (
+    <Empty>
+      <h3>
+        {personal && !people.length
+          ? "No " + tab.toLowerCase() + " reports yet"
+          : "No matching issues"}
+      </h3>
+      {search || active.length ? (
+        <button className="link" onClick={clear}>
+          Clear search and filters
+        </button>
+      ) : personal ? (
+        <>
+          <p>
+            {tab === "Submitted"
+              ? "Issues you report in this browser will appear here."
+              : tab === "Saved"
+                ? "Bookmark an issue to follow updates here."
+                : "Upvote reports to show your support."}
+          </p>
+          <button
+            className="primary"
+            onClick={
+              tab === "Submitted" ? showReport : () => go("Community Feed")
+            }
+          >
+            {tab === "Submitted" ? "Report an Issue" : "Explore community feed"}
+          </button>
+        </>
+      ) : (
+        <>
+          <p>Be the first to report an issue in your area.</p>
+          <button className="primary" onClick={showReport}>
+            Report an Issue
+          </button>
+          {prefs.hide && (
+            <button
+              className="link"
+              onClick={() => changeFilters({ ...filter, hide: false })}
+            >
+              Show sample reports
+            </button>
+          )}
+        </>
+      )}
+    </Empty>
+  ) : map ? (
+    <div className="card map-card">
+      <CityMap reports={filtered} open={open} />
+      <div className="map-info">
+        {statuses.map((s) => (
+          <Badge key={s} status={s} />
+        ))}
+      </div>
+      <p>
+        Showing {filtered.filter((r) => r.point).length} of {filtered.length}{" "}
+        issues with a pin or known area. Locations without pins are approximate.
+        Select a marker to see details.
+      </p>
+    </div>
+  ) : (
+    <>
+      {filtered.slice(0, limit).map((r) => (
+        <ReportCard key={r.id} r={r} actions={actions} />
+      ))}
+      {limit < filtered.length && (
+        <button className="secondary more" onClick={() => more(limit + 6)}>
+          Load more issues <ChevronDown size={17} />
+        </button>
+      )}
+    </>
+  );
+  return (
+    <>
+      {header}
+      <main className="frame">
+        {community && hero}
+        {failure && (
+          <div className="warning">
+            {failure} <button onClick={() => refresh(true)}>Retry</button>
+          </div>
+        )}
+        {page === "Dashboard" ? (
+          <section className="dash">
+            <div className="between">
+              <h1>City Dashboard</h1>
+              <button
+                className="secondary"
+                onClick={() => go("Community Feed")}
+              >
+                Community Feed <ArrowRight size={17} />
+              </button>
+            </div>
+            <p>Across Bengaluru · Refreshes every 45 seconds</p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!prefs.hide}
+                onChange={() => changeFilters({ ...filter, hide: !prefs.hide })}
+              />
+              Include fictional sample reports
+            </label>
+            <div className="dash-grid">
+              <div>
+                <Overview reports={visible} view={statusPick} />
+                <section className="card priority">
+                  <h3>Open Issues by Severity</h3>
+                  {[...severities].reverse().map((s) => (
+                    <button
+                      key={s}
+                      onClick={() => showFeed({ severity: s, status: "Open" })}
+                    >
+                      {s}
+                      <span>
+                        {
+                          visible.filter(
+                            (r) => r.severity === s && r.status === "Open",
+                          ).length
+                        }{" "}
+                        open <ArrowRight size={15} />
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              </div>
+              <Breakdown reports={visible} filter={categoryPick} full />
+            </div>
+            <h2>Most Supported Issues</h2>
+            <div className="report-list">
+              {visible
+                .filter((r) => r.status !== "Resolved")
+                .sort((a, b) => b.votes - a.votes)
+                .slice(0, 3)
+                .map((r) => (
+                  <ReportCard key={r.id} r={r} actions={actions} />
+                ))}
+            </div>
+            {!visible.some((r) => r.status !== "Resolved") && (
+              <p>No outstanding reports.</p>
+            )}
+          </section>
+        ) : (
+          <div className={"columns" + (personal ? " personal" : "")} id="feed">
+            <section className="feed">
+              {controls}
+              <div className="report-list">{list}</div>
+            </section>
+            <aside className="side">
+              {personal && (
+                <div className="card tip stack">
+                  <h3>
+                    <ClipboardList size={20} />
+                    Your activity
+                  </h3>
+                  <p>
+                    Reports, votes and bookmarks are linked to this browser.
+                    Keep the tracking ID to look up an issue anywhere.
+                  </p>
+                  <button className="primary" onClick={showReport}>
+                    <Plus size={18} />
+                    Report an Issue
+                  </button>
+                  <button className="secondary" onClick={showTrack}>
+                    Track Issue
+                  </button>
+                </div>
+              )}
+              <Overview
+                reports={visible}
+                view={statusPick}
+                go={() => go("Dashboard")}
+              />
+              <Breakdown reports={visible} filter={categoryPick} />
+              <button
+                className="samples"
+                onClick={() => changeFilters({ ...filter, hide: !prefs.hide })}
+              >
+                {prefs.hide
+                  ? "Show fictional sample reports"
+                  : "Includes fictional samples · Hide samples"}
+              </button>
+            </aside>
+          </div>
+        )}
+        <footer>
+          Independent community project · Bengaluru{" "}
+          <button className="link" onClick={() => setPanel("about")}>
+            About & Privacy
+          </button>
+        </footer>
+      </main>
+      <Chat report={showReport} track={showTrack} reports={reports} />
+      {panel === "report" && (
+        <ReportForm
+          close={close}
+          reports={reports}
+          name={prefs.name}
+          area={filter.area}
+          send={send}
+          actions={actions}
+          done={(id) => {
+            select(id);
+            setPanel("success");
+          }}
+        />
+      )}
+      {panel === "detail" && current && (
+        <Detail
+          r={current}
+          close={close}
+          focusComments={focus}
+          actions={actions}
+          send={send}
+          name={prefs.name}
+          copy={copy}
+        />
+      )}
+      {panel === "success" && current && (
+        <Modal close={close} title="Issue Reported">
+          <div className="stack success">
+            <span>
+              <Check size={28} />
+            </span>
+            <h2>Thanks for speaking up!</h2>
+            <p>
+              Your report is on the community feed. Save this tracking ID to
+              check progress from any device.
+            </p>
+            <button className="code" onClick={() => copy("#" + current.id)}>
+              #{current.id}
+              <Copy size={18} />
+            </button>
+            <button className="primary" onClick={() => open(current)}>
+              View Report <ArrowRight size={17} />
+            </button>
+            <small>
+              Update the status from this browser when work begins or the issue
+              is fixed.
+            </small>
+          </div>
+        </Modal>
+      )}
+      {panel === "track" && (
+        <Modal close={close} title="Track Issue">
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const match = reports.find(
+                (r) =>
+                  r.id === code(track) ||
+                  r.id.split("-").at(-1) === track.trim(),
+              );
+              if (match) open(match);
+              else
+                setTrackError(
+                  "Report not found. Check the tracking ID and try again.",
+                );
+            }}
+          >
+            <p>
+              Enter the tracking ID you received when you submitted your report.
+            </p>
+            <label>
+              Tracking ID
+              <input
+                required
+                autoFocus
+                placeholder="#CIV-2026-XXXX"
+                value={track}
+                onChange={(e) => {
+                  setTrack(e.target.value);
+                  setTrackError("");
+                }}
+              />
+            </label>
+            {trackError && (
+              <p role="alert" className="error">
+                {trackError}
+              </p>
+            )}
+            <button className="primary" disabled={loading}>
+              <ScanSearch size={18} />
+              Track Issue
+            </button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => go("My Reports")}
+            >
+              Find an ID in My Reports <ArrowRight size={15} />
+            </button>
+          </form>
+        </Modal>
+      )}
+      {panel === "share" && current && (
+        <Modal title="Share Issue" close={close}>
+          <div className="stack">
+            <h3>{current.title}</h3>
+            <input
+              readOnly
+              aria-label="Report link"
+              onFocus={(e) => e.target.select()}
+              value={linkTo(current)}
+            />
+            <button className="primary" onClick={() => copy(linkTo(current))}>
+              <Copy size={16} />
+              Copy link
+            </button>
+            <button className="link" onClick={() => open(current)}>
+              View report
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === "filters" && (
+        <Modal title="Filter Issues" close={close}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              changeFilters(draft);
+            }}
+          >
+            <label>
+              Status
+              <select
+                value={draft.status}
+                onChange={(e) =>
+                  edit({ ...draft, status: e.target.value as Filter["status"] })
+                }
+              >
+                <option value="">All statuses</option>
+                {statuses.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Category
+              <select
+                value={draft.category}
+                onChange={(e) =>
+                  edit({
+                    ...draft,
+                    category: e.target.value as Filter["category"],
+                  })
+                }
+              >
+                <option value="">All categories</option>
+                {categories.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Severity
+              <select
+                value={draft.severity}
+                onChange={(e) =>
+                  edit({
+                    ...draft,
+                    severity: e.target.value as Filter["severity"],
+                  })
+                }
+              >
+                <option value="">All levels</option>
+                {severities.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Ward or area
+              <select
+                value={draft.area}
+                onChange={(e) => edit({ ...draft, area: e.target.value })}
+              >
+                <option value="">All of Bengaluru</option>
+                {locationOptions.map((a) => (
+                  <option key={a}>{a}</option>
+                ))}
+              </select>
+            </label>
+            {!personal && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={draft.hide}
+                  onChange={(e) => edit({ ...draft, hide: e.target.checked })}
+                />
+                Hide fictional sample reports
+              </label>
+            )}
+            <div className="between">
+              <button
+                type="button"
+                className="link"
+                onClick={() => edit({ ...initial, hide: prefs.hide })}
+              >
+                Reset filters
+              </button>
+              <button className="primary">Apply Filters</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {panel === "area" && (
+        <Modal title="Choose Your Area" close={close}>
+          <div className="areas">
+            {["", ...locationOptions].map((a) => (
+              <button key={a} onClick={() => showFeed({ area: a })}>
+                <MapPin size={16} />
+                {a || "All of Bengaluru"}
+                {a === filter.area && <Check size={17} />}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {panel === "profile" && (
+        <Modal title="Resident Preferences" close={close}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              savePrefs({ name: alias.trim() });
+              close();
+              toast("Preferences saved");
+            }}
+          >
+            <label>
+              Public display name
+              <input
+                placeholder="Anonymous"
+                value={alias}
+                maxLength={50}
+                onChange={(e) => rename(e.target.value)}
+              />
+            </label>
+            <p>
+              This name appears on your comments and non-anonymous reports.
+              Leave it blank to comment anonymously.
+            </p>
+            <button className="primary">Save Preferences</button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                go("My Reports");
+                selectTab("Saved");
+              }}
+            >
+              <Bookmark size={16} />
+              Saved issues
+            </button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => setPanel("about")}
+            >
+              About & Privacy
+            </button>
+          </form>
+        </Modal>
+      )}
+      {panel === "notifications" && (
+        <Modal title="Notifications" close={close}>
+          <div className="stack">
+            <p>Latest activity on your submitted and saved reports.</p>
+            {!notifications.length ? (
+              <div className="empty">
+                <Bell />
+                <strong>You’re all caught up</strong>
+                <p>Bookmark issues to follow their updates.</p>
+              </div>
+            ) : (
+              notifications.map((r) => (
+                <button
+                  key={r.id}
+                  className="alert-item"
+                  onClick={() => open(r)}
+                >
+                  <strong>{r.title}</strong>
+                  <span>
+                    {r.status} · {r.comments.length} comments · {age(latest(r))}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </Modal>
+      )}
+      {panel === "about" && (
+        <Modal title="About & Privacy" close={close}>
+          <div className="stack">
+            <p>
+              Namma Civic Connect is an independent Bengaluru community board.
+              Posting here doesn’t notify government agencies or emergency
+              services. Status updates come from the original reporter.
+            </p>
+            <p>
+              Reports, locations, photos, public names and comments are visible
+              to everyone. Anonymous reports omit your name. A browser cookie
+              associates submissions and votes with this device for up to a
+              year. Clearing site data removes your access to status updates and
+              saved reports.
+            </p>
+            <p>
+              Chat messages are processed by Google Gemini. Avoid private
+              information. Entries marked Sample are fictional and can be hidden
+              in Filters.
+            </p>
+          </div>
+        </Modal>
+      )}
+      {notice &&
+        createPortal(
+          <div className="toast" role="status">
+            {notice}
+          </div>,
+          document.querySelector("dialog[open]") || document.body,
+        )}
+    </>
+  );
+}
